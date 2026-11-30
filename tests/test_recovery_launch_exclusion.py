@@ -22,7 +22,7 @@ class RecoveryLaunchExclusionTests(unittest.TestCase):
    if name=="board_bootstrap_storage.c":body+='\nsize_t audit_job_copy(uint8_t*out,size_t capacity){size_t n=sizeof job+sizeof query;if(capacity<n)return 0;memcpy(out,&job,sizeof job);memcpy(out+sizeof job,&query,sizeof query);return n;}\n'
    (p/name).write_text(prefixes[name]+body);paths.append(str(p/name))
   cls.exe=p/"probe";cls.image=p/"image.nvm"
-  subprocess.run(["cc","-DAUDIT_HAS_CLAIM="+str(int(cls.has_claim)),"-DEXPECTED_CAP=32","-DTELEMETRY_ENABLED=1","-DSAFE_MASK="+("0"if ab else"6"),"-DRECOVERY_ENDPOINT="+("2000"if ab else"2001"),"-std=c11","-Wall","-Wextra","-Werror","-fsanitize=address,undefined","-I"+str(fixtures),"-I"+str(source/"Core/Inc"),"-I"+str(src),"-I"+str(sdk/"C-Headers"),"-I"+str(lc/"bootloader/include"),*paths,str(source/"Bootloader/storage_dispatch.c"),str(lc/"bootloader/src/persist.c"),str(lc/"bootloader/src/crc32.c"),str(new),"-o",str(cls.exe)],check=True)
+  subprocess.run(["cc","-DAUDIT_HAS_CLAIM="+str(int(cls.has_claim)),"-DEXPECTED_CAP=32","-DTELEMETRY_ENABLED=1","-DSAFE_MASK="+("0"if ab else"6"),"-DRECOVERY_ENDPOINT="+("2000"if ab else"2001"),"-std=c11","-Wall","-Wextra","-Werror","-fsanitize=address,undefined","-I"+str(fixtures),"-I"+str(source/"Core/Inc"),"-I"+str(src),"-I"+str(sdk/"C-Headers"),"-I"+str(lc/"bootloader/include"),*paths,str(lc / "bootloader/src/storage.c"),str(lc/"bootloader/src/persist.c"),str(lc/"bootloader/src/crc32.c"),str(new),"-o",str(cls.exe)],check=True)
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
  def case(self,name,phase="pending"):

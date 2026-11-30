@@ -168,7 +168,7 @@ class DurableRecoveryTests(unittest.TestCase):
   assert 'launchcore_persist_get_strict' in (lc/'bootloader/include/launchcore/persist.h').read_text()
   modules=['board_abort_latch.c','thread_comm.c','board_recovery_wire.c','board_recovery_boot.c','board_recovery_transport.c','flight_state_cache.c','persistent_store.c','board_bootstrap_storage.c','bootstrap_marker.c']
   if board_name(ROOT)==ACTUATOR_BOARD:modules+=['fill_settings.c']
-  subprocess.run(['cc','-DEXPECTED_CAP=32','-DTELEMETRY_ENABLED=1','-DSAFE_MASK='+('0'if board_name(ROOT)==ACTUATOR_BOARD else'6'),'-DRECOVERY_ENDPOINT='+('2000'if board_name(ROOT)==ACTUATOR_BOARD else'2001'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(fixtures),'-I'+str(ROOT/'Core/Inc'),'-I'+str(ROOT/'Core/Src'),'-I'+str(sdk/'C-Headers'),'-I'+str(lc/'bootloader/include'),*[str(ROOT/'Core/Src'/name)for name in modules],str(ROOT/'Bootloader/storage_dispatch.c'),str(lc/'bootloader/src/persist.c'),str(lc/'bootloader/src/crc32.c'),str(fixtures/'harness.c'),'-o',str(cls.exe)],check=True)
+  subprocess.run(['cc','-DEXPECTED_CAP=32','-DTELEMETRY_ENABLED=1','-DSAFE_MASK='+('0'if board_name(ROOT)==ACTUATOR_BOARD else'6'),'-DRECOVERY_ENDPOINT='+('2000'if board_name(ROOT)==ACTUATOR_BOARD else'2001'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(fixtures),'-I'+str(ROOT/'Core/Inc'),'-I'+str(ROOT/'Core/Src'),'-I'+str(sdk/'C-Headers'),'-I'+str(lc/'bootloader/include'),*[str(ROOT/'Core/Src'/name)for name in modules],str(lc / 'bootloader/src/storage.c'),str(lc/'bootloader/src/persist.c'),str(lc/'bootloader/src/crc32.c'),str(fixtures/'harness.c'),'-o',str(cls.exe)],check=True)
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
  def case(self,name,expected=0):
