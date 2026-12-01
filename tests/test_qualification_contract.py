@@ -109,12 +109,16 @@ class QualificationContractTests(unittest.TestCase):
         self.assertIn("TX_APP_MEM_POOL_SIZE                     40960", app_config)
         self.assertIn("TELEMETRY_THREAD_STACK_SIZE (13U * 1024U)", telemetry_thread)
         self.assertIn(
-            "MAIN_THREAD_STACK_SIZE (11U * 1024U)",
+            "MAIN_THREAD_STACK_SIZE (9U * 1024U)",
             (root / "Core/Src/main_thread.c").read_text(),
         )
         self.assertIn(
-            "DATA_ACQ_THREAD_STACK_SIZE ((5U * 1024U) + 512U)",
+            "DATA_ACQ_THREAD_STACK_SIZE (7U * 1024U)",
             (root / "Core/Src/data_acq_thread.c").read_text(),
+        )
+        self.assertIn(
+            "PRESSURE_SD_THREAD_STACK_SIZE (7U * 1024U)",
+            (root / "Core/Src/pressure_sd.c").read_text(),
         )
         self.assertIn(
             "SAFETY_THREAD_STACK_SIZE (4U * 1024U)",

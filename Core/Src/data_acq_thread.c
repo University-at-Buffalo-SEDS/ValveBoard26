@@ -14,8 +14,13 @@ extern TIM_HandleTypeDef htim3;
 
 TX_THREAD data_acq_thread;
 
-/* Keep headroom for typed publication and fair admission under discovery load. */
-#define DATA_ACQ_THREAD_STACK_SIZE ((5U * 1024U) + 512U)
+/* Publishing from this thread can reach SEDSnet's fair-admission eviction
+ * (make_shared_queue_room_classified, a frame of about 2.1 KiB, plus the
+ * admission_fairness victim scan) whenever the shared transmit queue is over
+ * budget. That path measures about 5 KiB here, and the LTC2990 wait service
+ * can nest a pressure report under a power-monitor read. 5.5 KiB left about
+ * 600 bytes and failed the 1 KiB floor; 7 KiB keeps about 2 KiB. */
+#define DATA_ACQ_THREAD_STACK_SIZE (7U * 1024U)
 #define DATA_ACQ_REPORT_PERIOD_TICKS ((ULONG)TX_TIMER_TICKS_PER_SECOND)
 #define DATA_ACQ_POWER_RETRY_TICKS (5U * TX_TIMER_TICKS_PER_SECOND)
 #define DATA_ACQ_STARTUP_DELAY_TICKS (1U * TX_TIMER_TICKS_PER_SECOND)

@@ -12,8 +12,9 @@ _Static_assert(sizeof(capture_t)==4*sizeof(ULONG), "pressure capture queue uses 
 static TX_QUEUE queue;
 static TX_THREAD worker;
 /* Fair queue admission can reclaim routing metadata during a publication.
- * The three-radio profile exceeds the former 4.5 KiB producer stack. */
-#define PRESSURE_SD_THREAD_STACK_SIZE ((6U * 1024U) + 512U)
+ * That eviction path measures about 5.2 KiB here; 6.5 KiB left only about
+ * 400 bytes above the 1 KiB floor. */
+#define PRESSURE_SD_THREAD_STACK_SIZE (7U * 1024U)
 /* Three prefilled batches plus two observed-size201ms service gaps require
  * 3+ceil(402/16)=29 slots.32 is a finite deficit envelope, not an unlimited
  * congestion guarantee. ISR refusal remains a real counted loss. */

@@ -20,9 +20,11 @@
 
 TX_THREAD main_thread;
 
-/* Rebalance one KiB toward the publishing tasks; measured control headroom
- * exceeded six KiB in the linked flight and network profiles. */
-#define MAIN_THREAD_STACK_SIZE (11U * 1024U)
+/* Two KiB of the former 11 KiB went to the publishing tasks (data
+ * acquisition, PT SD). Control's deepest measured use is about 5.2 KiB, a
+ * warning published through SEDSnet's fair-admission eviction; 9 KiB keeps
+ * close to 4 KiB above it. */
+#define MAIN_THREAD_STACK_SIZE (9U * 1024U)
 /* GSE confirms a valve only while its newest report is at most 2 s old,
  * counted from this board's timestamp. Report twice a second so one lost,
  * late or refused report (plus transport and clock age) cannot let the
