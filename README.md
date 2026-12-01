@@ -18,10 +18,16 @@ sampling the board's ADC inputs. It exchanges commands, acknowledgements, and
 telemetry over SEDSNet CAN-FD.
 
 CMake tracks SEDSNet `main` with an on-disk fallback when offline, and fetches
-the SEDS LaunchCore v1.0.0 release; no
-dependency submodules are required. LaunchCore creates the linker scripts from
-`Bootloader/board_config.h` and packages factory, application, and `.seds` OTA
-images according to that BSP layout.
+SEDS LaunchCore 3.0 (pinned commit); no dependency submodules are required.
+LaunchCore packages factory, application, and `.seds` OTA images according to
+the BSP layout in `Bootloader/board_config.h`.
+
+The bootloader is a LaunchCore 3.0 signing bootloader: it runs only images
+signed with the team key (`keys/seds-signing.pub`), so `./build.py build`
+signs the image and asks for the key passphrase; `--no-sign` builds a bench
+bootloader instead. The 32 KiB bootloader region moved slot A to `0x08008000`:
+boards on the old layout need one wired factory flash. See
+[docs/launchcore-security.md](docs/launchcore-security.md).
 
 ```sh
 ./build.py build --release
