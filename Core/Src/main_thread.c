@@ -316,7 +316,7 @@ static overpressure_t g_overpressure;
 #ifdef TELEMETRY_ENABLED
 static ULONG g_overpressure_report_ticks;
 #endif
-static uint8_t g_overpressure_pending; /* 1 report, 2 fault, 4 nitrogen close, 8 nitrous close, 16 AB abort */
+static uint8_t g_overpressure_pending; /* 1 report, 2 fault, 4 nitrogen close, 8 nitrous close, 16 AB abort, 32 untrusted */
 /* Automatic-tagged ACTUATOR_COMMAND: the Actuator Board enters its Abort safe state. */
 #define AB_OVERPRESSURE_ABORT 16U
 
@@ -337,7 +337,7 @@ static void overpressure_publish(void){
     /* Re-announce a live latch so GroundStation keeps refusing re-closes. */
     if(g_overpressure.stage!=OVERPRESSURE_IDLE&&(ULONG)(now-g_overpressure_report_ticks)>=OVERPRESSURE_REPORT_PERIOD_TICKS)
         g_overpressure_pending|=1U;
-    if((g_overpressure_pending&3U)==0U||(ULONG)(now-g_overpressure_report_ticks)<OVERPRESSURE_RETRY_TICKS)return;
+    if((g_overpressure_pending&35U)==0U||(ULONG)(now-g_overpressure_report_ticks)<OVERPRESSURE_RETRY_TICKS)return;
     g_overpressure_report_ticks=now;
     char text[OVERPRESSURE_REPORT_MAX];
     if(g_overpressure_pending&2U){
@@ -351,6 +351,11 @@ static void overpressure_publish(void){
         (void)overpressure_format_report(text,sizeof text,overpressure_report_code(&g_overpressure),
             peak>0.0f?(uint32_t)(peak+0.5f):0U,g_overpressure.trips);
         if(log_telemetry_string_asynchronous(SEDS_DT_WARNING,text)==SEDS_OK)g_overpressure_pending&=(uint8_t)~1U;
+    }
+    if(g_overpressure_pending&32U){
+        const float psi=g_overpressure.untrusted_psi;
+        (void)overpressure_format_report(text,sizeof text,'U',psi>0.0f?(uint32_t)(psi+0.5f):0U,g_overpressure.trips);
+        if(log_telemetry_string_asynchronous(SEDS_DT_WARNING,text)==SEDS_OK)g_overpressure_pending&=(uint8_t)~32U;
     }
 #endif
 }
@@ -398,6 +403,10 @@ static void service_overpressure(void){
                                                      telemetry_event_clock_snapshot());
     if(act&OVERPRESSURE_ACT_REPORT)g_overpressure_pending|=1U;
     if(act&OVERPRESSURE_ACT_FAULT)g_overpressure_pending|=2U;
+    /* Untrusted reading at relief: supplies closed and reported, nothing else
+     * (no Dump/Vent, no Actuator Board abort, no PILOT, no Abort). */
+    if(act&OVERPRESSURE_ACT_SUPPLY_CLOSE)g_overpressure_pending|=12U;
+    if(act&OVERPRESSURE_ACT_UNTRUSTED)g_overpressure_pending|=32U;
     overpressure_publish();
 }
 

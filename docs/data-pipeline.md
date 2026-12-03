@@ -210,7 +210,7 @@ is deliberately not sampled.
 | Automatic abort | `ABORT` string (Unordered, 0) | Once per abort epoch, retried at most 1/s | `SEDS_AUTO_ABORT_V1:<reason>` | `telemetry_thread.c:50-89` |
 | Manual abort echo | `ABORT` | On a received `VALVE_COMMAND` 7 | `Valve board abort command` | `telemetry.c:274-279,333-340` |
 | Launch | `FLIGHT_STATE` (Ordered, 16) = LAUNCH and `ACTUATOR_COMMAND` 14 (Ordered, 200) | Once, when the Launch is accepted, stamped at the command's network time | – | `main_thread.c:203-222` |
-| Supply close / AB abort | `ACTUATOR_COMMAND` 12 \| 0x80, 13 \| 0x80, 16 \| 0x80 | On an overpressure relief trip. Retried every main-loop pass until accepted | – | `main_thread.c:317-333,378` |
+| Supply close / AB abort | `ACTUATOR_COMMAND` 12 \| 0x80, 13 \| 0x80, 16 \| 0x80 | On an overpressure relief trip (12 and 13 only, without 16, on an untrusted `[U]` reading). Retried every main-loop pass until accepted | – | `main_thread.c:317-333,378` |
 | Health | `BOARD_HEALTH` (Off, 0) | 5 s | uptime, watchdog flags, allocator counters, CAN RX drops, die temperature | `board_health.c:19-56` |
 
 The VB sends no `HEARTBEAT` in flight builds. `sim_probe_emit_heartbeat` is
@@ -263,6 +263,7 @@ sequenceDiagram
 | Overpressure abort | psi ≥ 950 sustained → relief, plus pilot open for 3000 ms, then pilot close and abort | as above, + 3000 ms | `overpressure.c:115-140` |
 | After Launch | a trip only reports (`[L...]`); no valve moves | – | `overpressure.c:120-123`, `main_thread.c:371` |
 | Plausibility | a step > 150 psi per 20 ms (7500 psi/s) is a fault and resets the trip timers. Readings count again after 1000 ms without such a step | – | `overpressure.h:267-273` |
+| Trust | a reading trips only while trusted; while untrusted (incl. floating) nothing automatic acts on the pressure. Lost on the first reading after boot/settle and on any invalid, stale or implausible sample. Judged on a 250 ms low-pass trend (the PT has 20 psi noise). Earned by (A) trend ≥ 750 psi and stable 3000 ms (no implausible step, trend never > 30 psi below its window high), (B) trend ≤ 30 psi, or (C) trend < 750 psi unless the first reading after boot/settle was > 950 psi. The earning reading restarts the 250 ms sustain. Untrusted ≥ 850 psi for 250 ms → N2/N2O close (before Launch) and a `[U]` warning only: not an abort | 3000 ms + 250 ms | `overpressure.h`, `overpressure.c` (`trusted`) |
 | Invalid / stale | raw ≥ 3103 or ≥ 4095, NaN or out of range → `F` fault. No valid sample for 2000 ms → `S` fault | 2000 ms | `overpressure.c:10-21,107-113` |
 | Acknowledge | cmd 16. Accepted only when no pilot window is running, a fresh sample exists and psi < 850. No valve moves | – | `overpressure.c:159-172` |
 | Heartbeat abort | no GS heartbeat for 5000 ms, armed after the first heartbeat, in Idle < state < Launch | checked every 10 ms | `safety_thread.c:53-81`, `thread_comm.c:846-854` |

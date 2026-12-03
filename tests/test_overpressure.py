@@ -51,12 +51,29 @@ MODULE_HARNESS = r'''
 #include "overpressure.h"
 #include "board_commands.h"
 static overpressure_t op; static overpressure_sample_t s; static uint32_t now;
-static void reset(void){memset(&op,0,sizeof op);memset(&s,0,sizeof s);now=1000U;}
+/* Power-up: nothing seen yet, so the first reading is untrusted. */
+static void reset_boot(void){memset(&op,0,sizeof op);memset(&s,0,sizeof s);now=1000U;}
+/* Mid-session: a fill already climbed plausibly through the trust floor, so
+ * the threshold, debounce and latch cases below exercise trusted readings. */
+static void reset(void){reset_boot();op.trusted=1U;op.startup_seen=1U;}
+#define STABLE OVERPRESSURE_TRUST_STABLE_MS
+#define SUSTAIN OVERPRESSURE_SUSTAIN_MS
 /* One fresh acquisition dt ms after the previous one. */
 static uint32_t feed_dt(float psi,uint32_t dt,uint8_t burn){now+=dt;s.seq++;s.at_ms=now;s.psi=psi;s.valid=1;s.raw_adc=(uint32_t)(psi*3103.0f/2000.0f);return overpressure_step(&op,&s,now,burn);}
 /* 50 Hz: 20 ms apart. */
 static uint32_t feed(float psi,uint8_t burn){return feed_dt(psi,20U,burn);}
 static uint32_t feed_invalid(uint32_t raw){now+=20U;s.seq++;s.at_ms=now;s.raw_adc=raw;s.psi=2000.0f;s.valid=0;return overpressure_step(&op,&s,now,0);}
+/* Acquisition as the board classifies it: raw from the 2000 psi/3103 count
+ * scaling, clamped at full scale, validity from the production check. */
+static uint32_t feed_adc(float psi,uint32_t dt,uint8_t burn){
+ if(psi<0.0f)psi=0.0f; /* the driver clamps at 0 psi */
+ now+=dt;s.seq++;s.at_ms=now;s.settling=0;uint32_t raw=(uint32_t)(psi*3103.0f/2000.0f+0.5f);
+ if(psi>=2000.0f||raw>=3103U){psi=2000.0f;raw=raw>4095U?4095U:(raw<3103U?3103U:raw);}
+ s.raw_adc=raw;s.psi=psi;s.valid=overpressure_sample_valid(raw,psi,0.0f,3103.0f,2000.0f);
+ return overpressure_step(&op,&s,now,burn);}
+static uint32_t feed_settling(uint32_t dt){now+=dt;s.seq++;s.at_ms=now;s.settling=1;s.valid=0;s.psi=0.0f;s.raw_adc=0;const uint32_t a=overpressure_step(&op,&s,now,0);s.settling=0;return a;}
+#define DANGER (OVERPRESSURE_ACT_RELIEF|OVERPRESSURE_ACT_PILOT_OPEN|OVERPRESSURE_ACT_PILOT_CLOSE|OVERPRESSURE_ACT_ABORT|OVERPRESSURE_ACT_REPORT)
+#define UNTRUSTED_ACT (OVERPRESSURE_ACT_UNTRUSTED|OVERPRESSURE_ACT_SUPPLY_CLOSE)
 static uint32_t idle(uint32_t ms,uint8_t burn){now+=ms;return overpressure_step(&op,&s,now,burn);}
 /* 13 samples at 50 Hz span 240 ms: one short of the 250 ms sustain. The next
  * sample at the same pressure is the first that may trip. */
@@ -66,6 +83,10 @@ static const float MIN=0.0f,MAX=3103.0f,PSI=2000.0f;
 /* Deterministic generator for the recorded floating-input trace. */
 static uint32_t rng=0x5eed1234U;
 static uint32_t rnd(uint32_t n){rng=rng*1664525U+1013904223U;return (rng>>8)%n;}
+/* The PT's measured noise: up to 20 psi either way, connected or floating. */
+static float noise(void){return (float)rnd(41)-20.0f;}
+/* Start of the current unbroken run of raw readings at or above a threshold. */
+static uint32_t run_from(uint32_t *since,float threshold){if(!s.valid||s.psi<threshold)*since=0;else if(!*since)*since=now;return *since;}
 
 static void thresholds(void){
  reset();assert(!hold(849.9f,500,0));assert(op.stage==OVERPRESSURE_IDLE);
@@ -132,9 +153,13 @@ static void invalid_sensor(void){
  /* Full-scale fault for many samples: reported once, never trips. */
  reset();uint32_t a=feed_invalid(4095U);assert(a==OVERPRESSURE_ACT_FAULT&&op.fault==OVERPRESSURE_FAULT_INVALID&&op.fault_raw==4095U);
  for(int i=0;i<1000;i++)assert(!feed_invalid(4095U));assert(op.stage==OVERPRESSURE_IDLE&&op.trips==0);
- /* An invalid sample breaks the sustained time. */
- reset();lead(900.0f,0);feed_invalid(3200U);assert(!(lead(900.0f,0)&OVERPRESSURE_ACT_RELIEF));assert(feed(900.0f,0)&OVERPRESSURE_ACT_RELIEF);
- assert(op.fault==OVERPRESSURE_FAULT_NONE);
+ /* An invalid sample breaks the sustained time and the trust: the same
+  * reading afterwards only closes the supplies and reports [U]. */
+ reset();lead(900.0f,0);feed_invalid(3200U);const uint32_t back=now+20U;assert(!op.trusted&&!lead(900.0f,0));
+ assert(feed(900.0f,0)==UNTRUSTED_ACT&&op.stage==OVERPRESSURE_IDLE&&op.fault==OVERPRESSURE_FAULT_NONE);
+ /* Stable for the trust window, then the full sustain on trusted readings. */
+ a=0;while(!(a&OVERPRESSURE_ACT_RELIEF)){a=feed(900.0f,0);assert(!(a&DANGER)||now-back>=STABLE+SUSTAIN);}
+ assert(now-back>=STABLE+SUSTAIN&&now-back<STABLE+SUSTAIN+20U&&op.trusted);
  /* No acquisition at all (ADC down) is a stale fault, reported once. */
  reset();assert(!overpressure_step(&op,0,now,0));assert(!idle(2000U,0));a=idle(1U,0);assert(a==OVERPRESSURE_ACT_FAULT&&op.fault==OVERPRESSURE_FAULT_STALE);
  assert(!idle(5000U,0));feed(100.0f,0);assert(op.fault==OVERPRESSURE_FAULT_NONE);
@@ -154,13 +179,16 @@ static void implausible(void){
  reset();feed(100.0f,0);assert(!feed_dt(400.0f,40U,0)&&!op.settling);assert(feed_dt(701.0f,40U,0)==OVERPRESSURE_ACT_FAULT);
  /* Floating-input glitch from the incident: 0 -> 1038 psi that then sits
   * high. Reported once, never trips while settling, and the timers restart. */
- reset();hold(0.0f,50,0);a=feed(1038.0f,0);assert(a==OVERPRESSURE_ACT_FAULT&&op.fault_raw==1038U);
+ reset();hold(0.0f,50,0);a=feed(1038.0f,0);const uint32_t jump=now;assert(a==OVERPRESSURE_ACT_FAULT&&op.fault_raw==1038U&&!op.trusted);
  for(int i=0;i<49;i++){a=feed(1038.0f,0);assert(!a&&op.stage==OVERPRESSURE_IDLE&&op.relief_streak==0);}
  /* 1000 ms after the last implausible step it counts again, from zero. */
  assert(!feed(1038.0f,0)&&!op.settling&&op.fault==OVERPRESSURE_FAULT_NONE&&op.relief_streak==1);
- /* A genuine high reading (sensor connected under pressure) is therefore
-  * delayed by the settle time, never lost: settle + sustain. */
- for(int i=0;i<12;i++)assert(!feed(1038.0f,0));a=feed(1038.0f,0);assert((a&OVERPRESSURE_ACT_PILOT_OPEN)&&op.stage==OVERPRESSURE_PILOT);
+ /* Still untrusted: after the sustain it only closes the supplies and
+  * reports [U], once. Held stable for the trust window from the jump it is
+  * accepted as pressure (audit path (a)), and trips after a fresh sustain. */
+ for(int i=0;i<12;i++)assert(!feed(1038.0f,0));a=feed(1038.0f,0);assert(a==UNTRUSTED_ACT&&op.untrusted_psi==1038.0f);
+ while(!(a&OVERPRESSURE_ACT_PILOT_OPEN)){a=feed(1038.0f,0);assert(!(a&DANGER)||now-jump>=STABLE+SUSTAIN);}
+ assert(now-jump>=STABLE+SUSTAIN&&now-jump<STABLE+SUSTAIN+20U&&op.stage==OVERPRESSURE_PILOT);
  /* Each further implausible step restarts settling; the fault is re-reported
   * only after the signal had settled. */
  reset();hold(0.0f,10,0);assert(feed(1038.0f,0)==OVERPRESSURE_ACT_FAULT);assert(!feed(0.0f,0));assert(!feed(1038.0f,0));
@@ -205,20 +233,24 @@ static void floating_input(void){
  assert(op.stage==OVERPRESSURE_IDLE&&op.trips==0);
 }
 
-/* A genuine tank ramp from 100 to 1000 psi over seconds still trips relief
- * at 850 and main valve plus Abort at 950. */
+/* A genuine tank fill from 0 to 1000 psi, from power-up (untrusted until its
+ * first reading below the floor), still trips relief at 850 and main valve
+ * plus Abort at 950 with unchanged timing: 2 s to a 60 s slow fill. */
 static void genuine_ramp(void){
- const uint32_t ramp_ms[]={2000U,3000U,10000U};
+ const uint32_t ramp_ms[]={2000U,3000U,10000U,60000U};
  const uint32_t periods[]={20U,21U,33U};
- for(unsigned r=0;r<3;r++)for(unsigned p=0;p<3;p++){
-  reset();const uint32_t start=now;uint32_t at850=0,at950=0,relief=0,pilot=0,closed=0;
+ for(int noisy=0;noisy<2;noisy++)for(unsigned r=0;r<4;r++)for(unsigned p=0;p<3;p++){
+  reset_boot();rng=0x0f111U+r*3U+p;const uint32_t start=now;uint32_t at850=0,at950=0,relief=0,pilot=0,closed=0,run850=0,run950=0;
   while(!closed){
    const uint32_t t=now+periods[p]-start;
-   const float psi=t>=ramp_ms[r]?1000.0f:100.0f+900.0f*(float)t/(float)ramp_ms[r];
-   const uint32_t a=feed_dt(psi,periods[p],0);
+   const float psi=(t>=ramp_ms[r]?1000.0f:1000.0f*(float)t/(float)ramp_ms[r])+(noisy?noise():0.0f);
+   const uint32_t a=feed_adc(psi,periods[p],0);
+   assert(op.trusted&&!(a&OVERPRESSURE_ACT_UNTRUSTED));
    assert(!(a&OVERPRESSURE_ACT_FAULT));
-   if(psi>=850.0f&&!at850)at850=now;
-   if(psi>=950.0f&&!at950)at950=now;
+   /* With noise the sustain restarts at every dip below a threshold, as it
+    * always did: time each trip from the last unbroken run. */
+   if(!relief)at850=run_from(&run850,850.0f);
+   if(!pilot)at950=run_from(&run950,950.0f);
    if((a&OVERPRESSURE_ACT_RELIEF)&&!relief)relief=now;
    if(a&OVERPRESSURE_ACT_PILOT_OPEN){assert(!pilot);pilot=now;}
    if(a&OVERPRESSURE_ACT_ABORT){assert(a&OVERPRESSURE_ACT_PILOT_CLOSE);closed=now;}
@@ -234,6 +266,159 @@ static void genuine_ramp(void){
  assert(op.stage==OVERPRESSURE_RELIEF);
  /* The same ramp after Launch is report-only. */
  reset();for(float p=100.0f;p<1000.0f;p+=6.0f)feed(p,1);hold(1000.0f,50,1);assert(op.stage==OVERPRESSURE_ALARM&&op.alarm_abort);
+}
+
+/* Rylan's bench observation: PT unplugged at power-up reads full scale, then
+ * fades to 0 over time. Transducer settle, rail, an exponential decay at real
+ * sample periods (19-23 ms), then sitting at 0. It never trips: at most the
+ * supplies close once with a [U] report while it is above relief. Starting
+ * above abort, it earns trust only at about 0 psi (route B) or, for a fade so
+ * slow it looks stable, below relief (route A); never through the floor.
+ * Once trusted at 0, a real fill climbing from there trips as usual. */
+static void powerup_fade(void){
+ const float taus[]={400.0f,1500.0f,4000.0f,30000.0f,60000.0f};
+ const uint32_t rails[]={0U,600U,3000U};
+ for(unsigned k=0;k<5;k++)for(unsigned r=0;r<3;r++)for(int burn=0;burn<2;burn++){
+  reset_boot();rng=0xfade0000U+k*3U+r;uint32_t all=0,untrusted=0;float trusted_at=-1.0f;
+  for(uint32_t t=0;t<1000U;t+=20U)all|=feed_settling(20U);
+  for(uint32_t t=0;t<rails[r];t+=20U)all|=feed_adc(2000.0f,19U+rnd(5),(uint8_t)burn);
+  for(uint32_t t=0;t<12U*(uint32_t)taus[k]+3000U;){
+   const uint32_t dt=19U+rnd(5);t+=dt;
+   const uint32_t a=feed_adc(2000.0f*expf(-(float)t/taus[k])+noise(),dt,(uint8_t)burn);
+   all|=a;untrusted+=(a&OVERPRESSURE_ACT_UNTRUSTED)!=0;
+   if(a&OVERPRESSURE_ACT_UNTRUSTED)assert(s.psi>=OVERPRESSURE_RELIEF_PSI);
+   if(op.trusted&&trusted_at<0.0f)trusted_at=op.trend_psi;
+  }
+  assert(!(all&DANGER)&&op.stage==OVERPRESSURE_IDLE&&op.trips==0);
+  assert(untrusted==1U);
+  assert(!!(all&OVERPRESSURE_ACT_SUPPLY_CLOSE)==!burn);
+  assert(op.trusted&&op.fault==OVERPRESSURE_FAULT_NONE&&trusted_at>=0.0f);
+  if(taus[k]<=4000.0f)assert(trusted_at<=OVERPRESSURE_TRUST_ZERO_PSI);
+  else assert(trusted_at<OVERPRESSURE_RELIEF_PSI-100.0f);
+  /* Then a real, noisy fill from 0 trips relief with the usual timing. */
+  if(!burn){uint32_t at850=0,run=0,a=0;
+   for(float p=0.0f;!(a&OVERPRESSURE_ACT_RELIEF);p+=4.0f){a=feed_adc((p<900.0f?p:900.0f)+noise(),20U,0);at850=run_from(&run,850.0f);}
+   assert(now-at850>=SUSTAIN&&now-at850<SUSTAIN+20U);}
+ }
+}
+
+/* Real pressure when the board starts: steady 1000 (above abort), 900
+ * (between relief and abort) and 800 (above the floor). Untrusted at first:
+ * at relief only [U] after the sustain. Trusted after the stable window, and
+ * then a trip needs the full sustain of trusted readings. */
+static void startup_steady(void){
+ const float levels[]={1000.0f,900.0f,800.0f};
+ for(unsigned k=0;k<3;k++){
+  reset_boot();for(int i=0;i<50;i++)feed_settling(20U);rng=0x5747+k;
+  const uint32_t first=now+20U;uint32_t a=0,u=0,trusted=0;
+  for(uint32_t t=0;t<STABLE+1000U;t+=20U){
+   a=feed_adc(levels[k]+noise(),20U,0);u+=(a&OVERPRESSURE_ACT_UNTRUSTED)!=0;
+   if(op.trusted&&!trusted)trusted=now;
+   if(a&OVERPRESSURE_ACT_UNTRUSTED)assert(now-first>=SUSTAIN&&now-first<SUSTAIN+20U);
+   if(a&DANGER){assert(trusted&&now-trusted>=SUSTAIN&&now-trusted<SUSTAIN+20U);break;}
+  }
+  assert(trusted>=first+STABLE&&trusted<first+STABLE+20U);
+  if(levels[k]>=OVERPRESSURE_ABORT_PSI)assert((a&OVERPRESSURE_ACT_PILOT_OPEN)&&u==1U);
+  else if(levels[k]>=OVERPRESSURE_RELIEF_PSI)assert((a&OVERPRESSURE_ACT_RELIEF)&&op.stage==OVERPRESSURE_RELIEF&&u==1U);
+  else {
+   /* Steady 800 psi: protected. A rise to 900 trips with the usual timing. */
+   assert(op.stage==OVERPRESSURE_IDLE&&u==0U&&op.trusted);uint32_t at850=0,run=0;a=0;
+   for(float p=levels[k];!(a&OVERPRESSURE_ACT_RELIEF);p+=2.0f){a=feed_adc((p<900.0f?p:900.0f)+noise(),20U,0);at850=run_from(&run,850.0f);}
+   assert(now-at850>=SUSTAIN&&now-at850<SUSTAIN+20U);
+  }
+ }
+}
+
+/* The audit's four paths, under the stable-window rule. */
+static void untrusted_paths(void){
+ /* (a) A jump that holds for less than the window and comes back down never
+  * trips; one that holds for the window is accepted (see implausible()). */
+ reset();hold(0.0f,50,0);uint32_t all=0;
+ for(int k=0;k<20;k++){all|=feed(1038.0f,0);all|=hold(1038.0f,90,0);all|=feed(0.0f,0);all|=hold(0.0f,5,0);}
+ assert(!(all&DANGER)&&op.trips==0);
+ /* (b) A high first reading after boot or settle: untrusted, [U] only after
+  * the sustain, trusted only after the window (startup_steady()). */
+ reset_boot();for(int i=0;i<50;i++)feed_settling(20U);
+ assert(!(hold(1038.0f,99,0)&DANGER)&&!op.trusted&&op.startup_high);
+ /* ... and starting high it earns trust neither through the floor nor by
+  * sitting still below it: only at about 0 psi (route B). */
+ reset_boot();hold(1990.0f,5,0);for(float p=1990.0f;p>740.0f;p-=140.0f)feed(p,0);
+ assert(!op.trusted&&op.startup_high);hold(740.0f,500,0);assert(!op.trusted);
+ for(float p=740.0f;p>31.0f;p-=10.0f)feed(p,0);assert(!op.trusted);hold(31.0f,500,0);assert(!op.trusted);
+ hold(20.0f,20,0);assert(op.trusted&&!op.startup_high&&op.trend_psi<=OVERPRESSURE_TRUST_ZERO_PSI);
+ /* A settling sample mid-session also drops trust and restarts startup. */
+ reset();hold(300.0f,10,0);feed_settling(20U);assert(!op.trusted&&!op.startup_seen);
+ assert(!(hold(900.0f,99,0)&DANGER)&&!op.trusted);
+ /* (c) Rail samples, then a fade back into range: the step limit scales with
+  * the gap since the last valid reading, so 300 -> 1990 after 2 s looked
+  * plausible. Invalid samples drop trust, the fade is never stable above
+  * relief, so it never trips. */
+ reset();hold(300.0f,50,0);for(int i=0;i<100;i++)feed_adc(2000.0f,20U,0);
+ all=0;for(float p=1990.0f;p>0.0f;p-=12.0f)all|=feed_adc(p,20U,0);
+ assert(!(all&DANGER)&&(all&UNTRUSTED_ACT)==UNTRUSTED_ACT&&op.stage==OVERPRESSURE_IDLE&&op.trusted);
+ /* A railed value held forever never becomes stable-trusted: it stays invalid. */
+ reset_boot();all=0;for(int i=0;i<5000;i++)all|=feed_adc(2000.0f,20U,0);assert(!op.trusted&&!(all&~OVERPRESSURE_ACT_FAULT));
+ /* (d) A drift under the step limit that holds above relief: a rise is not a
+  * fade, so it is accepted after the window, like real pressure. */
+ reset_boot();all=0;uint32_t a=0;const uint32_t from=now+20U;
+ for(float p=800.0f;!(a&DANGER);p+=1.0f){a=feed(p<1000.0f?p:1000.0f,0);all|=a;assert(now-from<STABLE+SUSTAIN+20U);}
+ assert(now-from>=STABLE+SUSTAIN);
+ /* A stale sensor drops trust; protection returns after the window. */
+ reset();hold(600.0f,10,0);assert(idle(2001U,0)&OVERPRESSURE_ACT_FAULT);assert(!op.trusted);
+ assert(!(hold(900.0f,99,0)&DANGER)&&!op.trusted);
+ /* Solenoid spikes (2-3 samples) on a real steady 840 psi never trip, and
+  * each restarts the window; protection returns a window after the last one. */
+ reset();rng=0x5013U;for(int i=0;i<50;i++)feed(840.0f+noise(),0);all=0;
+ for(int k=0;k<50;k++){for(unsigned i=0;i<2U+(unsigned)(k%2);i++)all|=feed(1038.0f+noise(),0);
+  for(int i=0;i<40;i++)all|=feed(840.0f+noise(),0);}
+ assert(!(all&DANGER)&&!op.trusted);for(int i=0;i<(int)(STABLE/20U)-40;i++)feed(840.0f+noise(),0);assert(!op.trusted);
+ feed(840.0f+noise(),0);assert(op.trusted);
+ reset();all=0;for(int k=0;k<200;k++){all|=hold(1038.0f,3,0);all|=hold(0.0f,20,0);}assert(!(all&DANGER));
+}
+
+/* A real fill interrupted by one invalid glitch above the floor: the climb
+ * after it is a rise, so the stable window gives protection back a window later;
+ * a trip then needs the full sustain. Meanwhile at relief the supplies close
+ * and [U] is reported. Glitch at 800 psi (window ends below relief: the trip
+ * timing is unchanged) and at 840 psi (relief reached inside the window). */
+static void interrupted_fill(void){
+ for(int high=0;high<2;high++){
+  reset_boot();rng=0x91170U+(uint32_t)high;uint32_t all=0;
+  for(float p=0.0f;p<800.0f;p+=2.0f)all|=feed_adc(p+noise(),20U,0);
+  assert(op.trusted&&!(all&~OVERPRESSURE_ACT_FAULT));
+  if(high)for(float p=800.0f;p<840.0f;p+=2.0f)feed_adc(p+noise(),20U,0);
+  all|=feed_invalid(4095U);assert(!op.trusted&&op.fault==OVERPRESSURE_FAULT_INVALID);
+  /* Climbing at 20 psi/s, with the PT's noise. */
+  const uint32_t back=now+20U;unsigned u=0;uint32_t a=0,trusted_at=0,run=0,at850=0;float p=high?840.0f:800.0f;
+  while(!(a&OVERPRESSURE_ACT_RELIEF)){p+=0.4f;a=feed_adc((p<900.0f?p:900.0f)+noise(),20U,0);all|=a;u+=(a&OVERPRESSURE_ACT_UNTRUSTED)!=0;
+   if(op.trusted&&!trusted_at)trusted_at=now;at850=run_from(&run,850.0f);assert(now-back<10000U);}
+  /* Protection is back after the stable window; the trip then needs the
+   * usual sustain of trusted readings at or above relief. */
+  assert(trusted_at>=back+STABLE&&trusted_at<back+STABLE+20U);
+  const uint32_t from=at850>trusted_at?at850:trusted_at;
+  assert(now-from>=SUSTAIN&&now-from<SUSTAIN+20U);
+  assert(op.trusted&&op.stage==OVERPRESSURE_RELIEF&&!(all&OVERPRESSURE_ACT_PILOT_OPEN));
+  if(high)assert(u==1U);
+ }
+ uint32_t all;
+ /* Falling below relief re-arms the [U] action; rising again repeats it. */
+ reset();hold(800.0f,10,0);feed_invalid(4095U);feed_adc(800.0f,20U,0);feed_adc(850.0f,20U,0);assert(!op.trusted);
+ all=hold(900.0f,14,0);assert((all&UNTRUSTED_ACT)==UNTRUSTED_ACT&&!(all&DANGER));
+ hold(820.0f,20,0);assert(op.untrusted_acted==0U&&!op.trusted);
+ all=feed(900.0f,0)|hold(900.0f,13,0);assert((all&UNTRUSTED_ACT)==UNTRUSTED_ACT&&!(all&DANGER));
+ /* After Launch admission an untrusted reading is reported only. */
+ reset_boot();assert(lead(1038.0f,1)==0U&&feed(1038.0f,1)==OVERPRESSURE_ACT_UNTRUSTED);
+ /* Already-latched trips are unchanged: the pilot window ends in Abort even
+  * when the sensor fails inside it; an untrusted reading never escalates a
+  * relief latch to the main valve, a re-trusted one may. */
+ reset();lead(960.0f,0);assert(feed(960.0f,0)&OVERPRESSURE_ACT_PILOT_OPEN);const uint32_t opened=now;
+ while(now-opened<OVERPRESSURE_PILOT_MS-20U)feed_invalid(4095U);
+ all=0;while(now-opened<OVERPRESSURE_PILOT_MS+40U)all|=feed_invalid(4095U);
+ assert(all&OVERPRESSURE_ACT_ABORT);assert(op.stage==OVERPRESSURE_ABORTED);
+ reset();lead(900.0f,0);feed(900.0f,0);assert(op.stage==OVERPRESSURE_RELIEF);feed_invalid(4095U);
+ assert(!(hold(990.0f,99,0)&(OVERPRESSURE_ACT_PILOT_OPEN|OVERPRESSURE_ACT_UNTRUSTED))&&op.stage==OVERPRESSURE_RELIEF);
+ assert(op.peak_psi==900.0f);
+ assert(hold(990.0f,STABLE/20U,0)&OVERPRESSURE_ACT_PILOT_OPEN);
 }
 
 static void launch_exclusion(void){
@@ -321,6 +506,8 @@ static void command_filter(void){
  overpressure_format_report(text,sizeof text,'L',990U,1U);assert(!strcmp(text,"Valve Board overpressure during launch, no valve action: 990 psi [L1]"));
  overpressure_format_report(text,sizeof text,'P',955U,4U);assert(!strcmp(text,"Valve Board overpressure relief, main valve open: 955 psi [P4]"));
  overpressure_format_report(text,sizeof text,'C',870U,1U);assert(!strcmp(text,"Valve Board overpressure acknowledged: 870 psi [C1]"));
+ overpressure_format_report(text,sizeof text,'U',1038U,0U);assert(!strcmp(text,"Valve Board overpressure reading untrusted, not acted on: 1038 psi [U0]"));
+ assert(overpressure_format_report(text,sizeof text,'U',4294967295U,65535U)<OVERPRESSURE_REPORT_MAX-1U);
  char tiny[8];overpressure_format_report(tiny,sizeof tiny,'R',123456U,1U);assert(strlen(tiny)==7);
  assert(overpressure_format_report(0,8,'R',1,1)==0&&overpressure_format_report(tiny,0,'R',1,1)==0);
 }
@@ -337,12 +524,17 @@ int main(int argc,char**argv){
  else if(!strcmp(argv[1],"pilot"))pilot_sequence();
  else if(!strcmp(argv[1],"latch"))latch_acknowledge();
  else if(!strcmp(argv[1],"commands"))command_filter();
+ else if(!strcmp(argv[1],"powerup_fade"))powerup_fade();
+ else if(!strcmp(argv[1],"untrusted_paths"))untrusted_paths();
+ else if(!strcmp(argv[1],"startup_steady"))startup_steady();
+ else if(!strcmp(argv[1],"interrupted_fill"))interrupted_fill();
  else return 2;
  puts("ok");return 0;
 }
 '''
 
 OWNER_HARNESS = r'''
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <assert.h>
@@ -418,6 +610,8 @@ static void reset_power(void){
  memset(&tamp,0,sizeof tamp);latched=launch_latched=backup_ready=0;board_abort_latch_init();
  g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
  memset(&g_overpressure,0,sizeof g_overpressure);g_overpressure_pending=0;g_overpressure_report_ticks=0;
+ /* Trust already earned (a fill climbed through the floor); boot cases clear it. */
+ g_overpressure.trusted=1U;
  (void)thread_comm_take_overpressure_ack();
  memset(&latest,0,sizeof latest);ticks=1000;pilot_hw=0;dump_hw=vent_hw=1;g_launch_sequence_active=0;
  report_count=actuator_count=status_count=0;sdk_reject=0;controls_ready=true;
@@ -593,7 +787,7 @@ static void floating_case(void){
 /* A genuine ramp from 100 to 1000 psi over 3 s, then held: relief at 850,
  * main valve at 950, then main valve closed and the board Abort. */
 static void ramp_case(void){
- reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_FILL)==TX_SUCCESS);
+ reset_power();g_overpressure.trusted=0U;assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_FILL)==TX_SUCCESS);
  close_dump_vent_hw();unsigned t850=0,t950=0,relief=0,pilot=0,closed=0;
  for(unsigned t=0;t<9000U&&!closed;t++){ticks++;
   if(ticks%20U==0U){const float psi=t>=3000U?1000.0f:100.0f+0.3f*(float)t;
@@ -608,9 +802,61 @@ static void ramp_case(void){
  assert(g_safety_first_abort.reason==SAFETY_ABORT_OVERPRESSURE);
 }
 
+/* Rylan's power-up fade on the production control loop: transducer settle,
+ * rail, then an exponential fade to 0. Only Nitrogen and Nitrous close and a
+ * [U] report: Dump and Vent stay as they were, no Actuator Board abort, no
+ * PILOT, no Abort, Launch admission still allowed. */
+static void powerup_fade_case(void){
+ const uint8_t states[]={VALVE_FLIGHT_STATE_STARTUP,VALVE_FLIGHT_STATE_IDLE,VALVE_FLIGHT_STATE_FILL};
+ for(unsigned k=0;k<sizeof states;k++){
+  reset_power();g_overpressure.trusted=0U;assert(thread_comm_set_flight_state(states[k])==TX_SUCCESS);
+  close_dump_vent_hw();const unsigned before=physical;
+  for(unsigned t=0;t<12000U;t++){ticks++;
+   if(ticks%20U==0U){latest.seq++;latest.at_ms=(uint32_t)ticks;latest.settling=t<1000U;
+    const float psi=t<1600U?2000.0f:2000.0f*expf(-(float)(t-1600U)/1500.0f);
+    latest.psi=psi;latest.raw_adc=psi>=2000.0f?4095U:(uint32_t)(psi*1.5515f);
+    latest.valid=!latest.settling&&overpressure_sample_valid(latest.raw_adc,psi,0.0f,3103.0f,2000.0f);}
+   service_overpressure();}
+  assert(physical==before&&!dump_hw&&!vent_hw&&!pilot_hw&&!thread_comm_get_abort()&&!board_abort_latch_is_set());
+  assert(g_overpressure.stage==OVERPRESSURE_IDLE&&g_overpressure.trips==0&&g_overpressure.trusted);
+  assert(actuator_count==2&&actuator[0]==(CMD_NITROGEN_CLOSE|THREAD_COMM_AUTOMATIC_TAG)&&actuator[1]==(CMD_NITROUS_CLOSE|THREAD_COMM_AUTOMATIC_TAG));
+  assert(has_prefix("Valve Board overpressure reading untrusted, not acted on: ")&&has("Valve Board overpressure sensor invalid, raw ADC 4095 [F0]"));
+  for(unsigned i=0;i<report_count&&i<64U;i++)assert(!strstr(reports[i],"relief")&&!strstr(reports[i],"Abort"));
+  assert(thread_comm_request_launch_sequence(42)==TX_SUCCESS);
+ }
+}
+
+/* Real, steady 1000 psi when the board boots: first only the supplies close
+ * ([U]); after the stable window and a fresh 250 ms sustain, the normal
+ * relief, main-valve window and Abort follow. */
+static void startup_steady_case(void){
+ reset_power();g_overpressure.trusted=0U;assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_STARTUP)==TX_SUCCESS);
+ close_dump_vent_hw();unsigned t=0,relief=0,pilot=0;
+ for(;t<9000U&&!thread_comm_get_abort();t++){ticks++;
+  if(ticks%20U==0U){latest.seq++;latest.at_ms=(uint32_t)ticks;latest.settling=t<1000U;latest.psi=1000.0f;
+   latest.raw_adc=1551U;latest.valid=!latest.settling;}
+  service_overpressure();
+  if(dump_hw&&!relief)relief=t;if(pilot_hw&&!pilot)pilot=t;
+  if(t==OVERPRESSURE_TRUST_STABLE_MS+900U)assert(!dump_hw&&!pilot_hw&&actuator_count==2&&has("Valve Board overpressure reading untrusted, not acted on: 1000 psi [U0]"));}
+ /* First reading at 1000 ms, trusted after the window, trip 260 ms later. */
+ assert(relief>=1000U+OVERPRESSURE_TRUST_STABLE_MS+250U&&relief<1000U+OVERPRESSURE_TRUST_STABLE_MS+290U&&pilot==relief&&t>=pilot+2999U&&t<=pilot+3002U);
+ assert(actuator_count==5&&actuator[4]==(16U|THREAD_COMM_AUTOMATIC_TAG)&&g_safety_first_abort.reason==SAFETY_ABORT_OVERPRESSURE);
+}
+
+/* An untrusted high reading after Launch admission is reported only. */
+static void untrusted_launch_case(void){
+ reset_power();g_overpressure.trusted=0U;assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_LAUNCH)==TX_SUCCESS);
+ close_dump_vent_hw();pilot_hw=1;const unsigned p=physical;run(1000.0f,2000);
+ assert(physical==p&&!actuator_count&&has("Valve Board overpressure reading untrusted, not acted on: 1000 psi [U0]"));
+ assert(g_overpressure.stage==OVERPRESSURE_IDLE);
+}
+
 int main(int argc,char**argv){
  assert(argc==2);
  if(!strcmp(argv[1],"relief"))relief_case();
+ else if(!strcmp(argv[1],"powerup_fade"))powerup_fade_case();
+ else if(!strcmp(argv[1],"untrusted_launch"))untrusted_launch_case();
+ else if(!strcmp(argv[1],"startup_steady"))startup_steady_case();
  else if(!strcmp(argv[1],"floating"))floating_case();
  else if(!strcmp(argv[1],"ramp"))ramp_case();
  else if(!strcmp(argv[1],"ack_refused"))ack_refused_case();
@@ -675,6 +921,10 @@ class OverpressureTests(unittest.TestCase):
     def test_abort_pressure_opens_pilot_for_three_seconds_then_aborts(self): self.run_case(self.module, 'pilot')
     def test_latch_needs_low_fresh_pressure_acknowledgement(self): self.run_case(self.module, 'latch')
     def test_command_filter_and_report_format(self): self.run_case(self.module, 'commands')
+    def test_powerup_rail_then_fade_never_trips(self): self.run_case(self.module, 'powerup_fade')
+    def test_untrusted_paths_a_b_c_d_and_spikes(self): self.run_case(self.module, 'untrusted_paths')
+    def test_steady_pressure_at_startup_trusted_after_window(self): self.run_case(self.module, 'startup_steady')
+    def test_fill_glitch_regains_protection_after_window(self): self.run_case(self.module, 'interrupted_fill')
 
     def test_owner_relief_closes_supplies_and_blocks_launch_until_ack(self): self.run_case(self.owner, 'relief')
     def test_owner_ack_refused_while_high_or_stale(self): self.run_case(self.owner, 'ack_refused')
@@ -688,6 +938,9 @@ class OverpressureTests(unittest.TestCase):
     def test_owner_full_scale_fault_reported_once_without_action(self): self.run_case(self.owner, 'invalid_sensor')
     def test_owner_floating_input_trace_moves_nothing(self): self.run_case(self.owner, 'floating')
     def test_owner_genuine_ramp_relieves_opens_main_valve_and_aborts(self): self.run_case(self.owner, 'ramp')
+    def test_owner_powerup_fade_only_closes_supplies(self): self.run_case(self.owner, 'powerup_fade')
+    def test_owner_untrusted_after_launch_reports_only(self): self.run_case(self.owner, 'untrusted_launch')
+    def test_owner_steady_pressure_at_boot_protected_after_window(self): self.run_case(self.owner, 'startup_steady')
 
     def test_production_wiring(self):
         control = (ROOT / 'Core/Src/main_thread.c').read_text()

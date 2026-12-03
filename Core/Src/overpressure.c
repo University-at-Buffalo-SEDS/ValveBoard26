@@ -6,6 +6,24 @@ _Static_assert(OVERPRESSURE_PILOT_MS > 0U && OVERPRESSURE_PILOT_MS < 60000U, "bo
 _Static_assert(OVERPRESSURE_SUSTAIN_MS >= 100U && OVERPRESSURE_SUSTAIN_MS < OVERPRESSURE_FRESH_MS,
                "a brief glitch never trips");
 _Static_assert(OVERPRESSURE_STEP_MS > 0U && OVERPRESSURE_MAX_STEP_PSI > 0.0f, "bounded plausible rate");
+_Static_assert(OVERPRESSURE_TRUST_ZERO_PSI > 0.0f && OVERPRESSURE_TRUST_ZERO_PSI < OVERPRESSURE_TRUST_FLOOR_PSI &&
+               OVERPRESSURE_TRUST_FLOOR_PSI < OVERPRESSURE_RELIEF_PSI, "trust routes (B), (C) are below relief");
+_Static_assert(OVERPRESSURE_TRUST_STABLE_MS > OVERPRESSURE_SETTLE_MS && OVERPRESSURE_TRUST_STABLE_MS <= 5000U,
+               "a jump that holds is settled first, then still watched; protection returns within seconds");
+_Static_assert(OVERPRESSURE_TRUST_STABLE_DROP_PSI > 20.0f &&
+               OVERPRESSURE_TRUST_STABLE_DROP_PSI < OVERPRESSURE_MAX_STEP_PSI,
+               "above the 20 psi PT noise, below an implausible step");
+_Static_assert(OVERPRESSURE_TRUST_FILTER_MS >= 4U * OVERPRESSURE_STEP_MS &&
+               OVERPRESSURE_TRUST_FILTER_MS * 4U <= OVERPRESSURE_TRUST_STABLE_MS,
+               "the trend averages noise and settles well inside the window");
+
+/* Invalid, stale, settling or implausible: the series is no longer alive. */
+static void lose_trust(overpressure_t *op)
+{
+    op->trusted = 0U;
+    op->window_open = 0U;
+    op->trend_valid = 0U;
+}
 
 uint8_t overpressure_sample_valid(uint32_t raw_adc, float psi, float min_adc,
                                   float max_adc, float max_psi)
@@ -57,11 +75,15 @@ uint32_t overpressure_step(overpressure_t *op, const overpressure_sample_t *samp
             if (sample->settling) {
                 /* Not a reading: it never counts toward or continues a trip.
                  * Before the first reading it proves acquisition is alive, so
-                 * the stale clock starts after the settle window, not before. */
+                 * the stale clock starts after the settle window, not before.
+                 * The first reading after it starts untrusted. */
                 op->relief_streak = op->abort_streak = 0U;
+                lose_trust(op);
+                op->startup_seen = 0U;
                 if (!op->have_valid) op->started_ms = sample->at_ms;
             } else if (!sample->valid) {
                 op->relief_streak = op->abort_streak = 0U;
+                lose_trust(op);
                 if (op->fault != OVERPRESSURE_FAULT_INVALID) {
                     op->fault = OVERPRESSURE_FAULT_INVALID;
                     op->fault_raw = sample->raw_adc;
@@ -74,7 +96,35 @@ uint32_t overpressure_step(overpressure_t *op, const overpressure_sample_t *samp
                 const float limit = (float)(gap < OVERPRESSURE_STEP_MS ? OVERPRESSURE_STEP_MS : gap) *
                                     (OVERPRESSURE_MAX_STEP_PSI / (float)OVERPRESSURE_STEP_MS);
                 const uint8_t restart = !op->have_valid || gap > OVERPRESSURE_SUSTAIN_MS;
-                if (op->have_valid && (step > limit || -step > limit)) {
+                const uint8_t implausible = op->have_valid && (step > limit || -step > limit);
+                if (!op->startup_seen) {
+                    /* The first reading after boot or transducer settle. */
+                    op->startup_seen = 1U;
+                    op->startup_high = psi > OVERPRESSURE_ABORT_PSI;
+                }
+                if (implausible) lose_trust(op);
+                /* The trend: a first-order low-pass on acquisition time,
+                 * restarted from this reading after any trust loss. */
+                if (!op->trend_valid) {
+                    op->trend_valid = 1U;
+                    op->trend_psi = psi;
+                } else {
+                    const float dt = (float)(gap < 1U ? 1U : gap);
+                    op->trend_psi += (psi - op->trend_psi) * dt / ((float)OVERPRESSURE_TRUST_FILTER_MS + dt);
+                }
+                const float trend = op->trend_psi;
+                /* Route (A): the window restarts at an implausible step and
+                 * whenever the trend falls more than the tolerance below its
+                 * highest in the window. */
+                if (implausible || !op->window_open ||
+                    trend < op->window_max_psi - OVERPRESSURE_TRUST_STABLE_DROP_PSI) {
+                    op->window_open = 1U;
+                    op->window_from_ms = sample->at_ms;
+                    op->window_max_psi = trend;
+                } else if (trend > op->window_max_psi) {
+                    op->window_max_psi = trend;
+                }
+                if (implausible) {
                     op->settling = 1U;
                     op->settle_from_ms = sample->at_ms;
                     if (op->fault != OVERPRESSURE_FAULT_IMPLAUSIBLE) {
@@ -93,13 +143,39 @@ uint32_t overpressure_step(overpressure_t *op, const overpressure_sample_t *samp
                     op->relief_streak = op->abort_streak = 0U;
                 } else {
                     op->fault = OVERPRESSURE_FAULT_NONE;
+                    /* Trust is earned only here, on a settled, plausible
+                     * reading, all on the trend: (A) stable window at or above
+                     * the floor (below it (C) applies, and a fade's tail looks
+                     * stable near 0), (B) about 0 psi, (C) below the floor
+                     * unless the startup reading was above abort.
+                     * The sustain then starts afresh on trusted readings. */
+                    if (!op->trusted &&
+                        ((trend >= OVERPRESSURE_TRUST_FLOOR_PSI &&
+                          (uint32_t)(sample->at_ms - op->window_from_ms) >= OVERPRESSURE_TRUST_STABLE_MS) ||
+                         trend <= OVERPRESSURE_TRUST_ZERO_PSI ||
+                         (!op->startup_high && trend < OVERPRESSURE_TRUST_FLOOR_PSI))) {
+                        op->trusted = 1U;
+                        op->startup_high = 0U;
+                        op->relief_streak = op->abort_streak = 0U;
+                    }
+                    if (trend < OVERPRESSURE_RELIEF_PSI) op->untrusted_acted = 0U;
                     const uint8_t at_relief = sustained(&op->relief_streak, &op->relief_since_ms,
                                                      psi >= OVERPRESSURE_RELIEF_PSI, sample->at_ms, restart);
                     const uint8_t at_abort = sustained(&op->abort_streak, &op->abort_since_ms,
                                                     psi >= OVERPRESSURE_ABORT_PSI, sample->at_ms, restart);
-                    if (op->stage != OVERPRESSURE_IDLE && psi > op->peak_psi) op->peak_psi = psi;
-                    if (at_abort) level = 2U;
-                    else if (at_relief) level = 1U;
+                    if (op->trusted) {
+                        if (op->stage != OVERPRESSURE_IDLE && psi > op->peak_psi) op->peak_psi = psi;
+                        if (at_abort) level = 2U;
+                        else if (at_relief) level = 1U;
+                    } else if (at_relief && !op->untrusted_acted && op->stage == OVERPRESSURE_IDLE) {
+                        /* Untrusted: only the harmless part, once per excursion
+                         * above relief. Closing the supplies stops any filling
+                         * without venting the tank or aborting. */
+                        op->untrusted_acted = 1U;
+                        op->untrusted_psi = psi;
+                        act |= OVERPRESSURE_ACT_UNTRUSTED;
+                        if (!burn) act |= OVERPRESSURE_ACT_SUPPLY_CLOSE;
+                    }
                 }
             }
         }
@@ -109,6 +185,7 @@ uint32_t overpressure_step(overpressure_t *op, const overpressure_sample_t *samp
             OVERPRESSURE_FRESH_MS) {
         op->fault = OVERPRESSURE_FAULT_STALE;
         op->fault_raw = 0U;
+        lose_trust(op);
         act |= OVERPRESSURE_ACT_FAULT;
     }
 
@@ -227,6 +304,7 @@ uint32_t overpressure_format_report(char *out, uint32_t size, char code,
     case 'F': word = "sensor invalid, raw ADC "; break;
     case 'S': word = "sensor stale"; break;
     case 'I': word = "sensor implausible or disconnected: "; break;
+    case 'U': word = "reading untrusted, not acted on: "; break;
     default: word = "unknown: "; break;
     }
     if (!out || size == 0U) return 0U;

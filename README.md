@@ -89,7 +89,62 @@ GroundStation rules with fixed thresholds (`Core/Inc/overpressure.h`):
   resets the 250 ms timers and is reported as
   `Valve Board overpressure sensor implausible or disconnected: 1038 psi [I0]`,
   never as an overpressure. Readings count again only after 1 s with no further
-  implausible step, so a glitch that sits high cannot trip.
+  implausible step.
+- A reading must be trusted ("alive") before it can trip. While the tank PT
+  is untrusted (including a floating, disconnected input) nothing automatic
+  acts on its pressure: no relief, no Actuator Board overpressure abort, no
+  PILOT, no Abort. Trust is lost on the first reading after boot or
+  transducer settle, on any invalid or stale sample and on any implausible
+  step. It is judged on the trend, not on single samples, because the PT
+  reads with up to 20 psi of noise, connected or floating: the trend is a
+  first-order low-pass of the valid readings with a 250 ms time constant
+  (`OVERPRESSURE_TRUST_FILTER_MS`), restarted after any trust loss. Trust is
+  earned by any of:
+  - (A) a stable window, trend at or above the 750 psi trust floor: 3 s
+    (`OVERPRESSURE_TRUST_STABLE_MS`) of valid readings with no implausible
+    step and the trend never more than 30 psi
+    (`OVERPRESSURE_TRUST_STABLE_DROP_PSI`) below its highest in the window.
+    A rise is fine, a fade is not;
+  - (B) the trend at or below 30 psi (`OVERPRESSURE_TRUST_ZERO_PSI`, an empty
+    tank with its noise);
+  - (C) the trend below 750 psi (`OVERPRESSURE_TRUST_FLOOR_PSI`, the N2O
+    regulator setting), except when the first reading after boot or settle
+    was above 950 psi.
+
+  A transducer unplugged at power-up reads full scale and fades to 0 over
+  time. Starting above 950 psi it can earn trust only by (A) or (B), and its
+  fade keeps restarting the stable window, so it never trips and earns trust
+  at about 0 psi. A railed value never earns trust: it stays invalid. The
+  window is three times the 1 s implausible settle and far longer than
+  solenoid spikes (2-3 samples). 30 psi is 1.5 times the 20 psi peak noise,
+  on a trend whose noise is a few psi, so a steady connected sensor counts as
+  stable; over 3 s it is 10 psi/s, so only a fade slower than that above
+  relief (an exponential with a time constant over about 85 s) would be taken
+  for real pressure. Below the floor (A) does not apply: an exponential
+  fade's tail near 0 looks stable. Trips themselves stay on raw readings, as
+  before.
+- The reading that earns trust restarts the 250 ms sustain: a trip always
+  needs 250 ms of trusted readings. Real steady 1000 psi at boot therefore
+  trips 3.25 s after its first reading (window, then sustain); a board that
+  reboots mid-fill at a steady 800 psi is protected again after 3 s.
+- Accepted once stable: a jump that then holds steady (it settles 1 s, then
+  holds for the rest of the window) and a slow drift upward that holds above
+  relief are indistinguishable from real pressure and trip after the window
+  plus sustain. A fill interrupted by one glitch (invalid, stale or
+  implausible) above 750 psi keeps rising, which the window accepts, so its
+  protection returns 3 s later.
+- An untrusted reading at or above 850 psi for 250 ms only closes the
+  supplies and warns. This is not an abort and not relief: automatic
+  Nitrogen and Nitrous close commands go to the Actuator Board (before Launch
+  admission) with
+  `Valve Board overpressure reading untrusted, not acted on: 1990 psi [U0]`.
+  No Dump/Vent relief, no Actuator Board abort, no PILOT, no Abort. It repeats
+  only after the trend has fallen below 850 psi. With the supplies closed
+  the tank cannot keep filling while trust is re-earned, and the tank's
+  mechanical relief valve remains the backstop.
+- Trips already latched are unchanged (the PILOT window still ends in Abort);
+  an untrusted reading never escalates a relief latch to PILOT. Manual Abort is
+  never gated by any of this.
 - The latch refuses closing Dump or Vent, opening PILOT and Launch admission
   until `VALVE_COMMAND` 16 acknowledges it with a fresh reading below 850 psi.
   Acknowledging moves no valve and also works while Abort is latched.
