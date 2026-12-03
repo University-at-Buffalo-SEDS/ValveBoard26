@@ -1,4 +1,5 @@
 #include "VB-Threads.h"
+#include <math.h>
 
 #include "ltc2990.h"
 #include "pressure_transducer_driver.h"
@@ -175,9 +176,13 @@ static void data_acq_report_pressure(void)
         TX_RESTORE
         data_acq_last_pressure_ticks = now;
 #ifdef TELEMETRY_ENABLED
+        /* An invalid sample (clamped, full scale or miscalibrated) is
+         * published as NaN, never as the clamped 2000 psi: no consumer may
+         * take a railed or disconnected transducer for tank pressure. */
+        const float published = snapshot.valid ? sample.pressure : NAN;
         if (!settling)
-            (void)log_telemetry_asynchronous(SEDS_DT_OX_TANK_PRESSURE, &sample.pressure, 1U,
-                                             sizeof(sample.pressure));
+            (void)log_telemetry_asynchronous(SEDS_DT_OX_TANK_PRESSURE, &published, 1U,
+                                             sizeof(published));
 #endif
     } else {
         data_acq_pressure_read_fail_count++;

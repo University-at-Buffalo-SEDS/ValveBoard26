@@ -7,7 +7,13 @@ are rejected. ADC3/TIM3 also samples at 500 Hz: the 170 MHz timer uses prescaler
 1699 and period 199 in both generated C and `Valve_Board26.ioc`.
 
 Pressure reporting reads the latest ADC DMA sample and queues the existing
-`OX_TANK_PRESSURE` telemetry type. Calibration is unchanged; the ADC trigger
+`OX_TANK_PRESSURE` telemetry type. A sample the overpressure check classifies
+as invalid (raw at or above the calibrated full-scale code or the ADC rail, a
+non-finite or out-of-range psi, or a miscalibration) is published as NaN, not
+as the clamped 2000 psi, so no consumer takes a railed or disconnected
+transducer for tank pressure. GroundStation, the UI and replay treat NaN as no
+reading. The 250 Hz `VALVE_PRESSURE_SD_V1` archive is unchanged and keeps the
+raw code. Calibration is unchanged; the ADC trigger
 rate remains 500 Hz. Power telemetry remains 1 Hz. Reporting every ADC sample
 previously added 500 messages/s to the shared gateway and allowed battery updates
 to disappear for 10–15 seconds while pressure continued arriving. The 50 Hz

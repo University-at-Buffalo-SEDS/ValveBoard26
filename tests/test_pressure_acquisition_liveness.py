@@ -118,6 +118,7 @@ UINT pressure_sd_init(pressure_transducer_t*);
 HARNESS = r'''
 #define _XOPEN_SOURCE 700
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 #include <ucontext.h>
@@ -157,9 +158,10 @@ static DMA_HandleTypeDef dma={16U};
 ADC_HandleTypeDef hadc3={&dma};TIM_HandleTypeDef htim3;I2C_HandleTypeDef hi2c2;
 
 /* Publication and power sensors. A power read may stall the acquisition loop. */
-static unsigned published;static uint32_t first_published_at;static uint32_t stall_at,stall_ms;
+static unsigned published,published_nan;static float last_published;static uint32_t first_published_at;static uint32_t stall_at,stall_ms;
 SedsResult log_telemetry_asynchronous(unsigned type,const void*d,size_t n,size_t s)
-{assert(type==SEDS_DT_OX_TANK_PRESSURE&&n==1U&&s==sizeof(float));(void)d;if(!published++)first_published_at=now;return SEDS_OK;}
+{assert(type==SEDS_DT_OX_TANK_PRESSURE&&n==1U&&s==sizeof(float));memcpy(&last_published,d,sizeof last_published);
+ published_nan+=isnan(last_published)!=0;if(!published++)first_published_at=now;return SEDS_OK;}
 int8_t LTC2990_Init(LTC2990_Handle_t*h,I2C_HandleTypeDef*i,uint8_t a,int r){(void)h;(void)i;(void)a;(void)r;return 0;}
 void LTC2990_Get_Values(LTC2990_Handle_t*h,float*v){(void)h;(void)v;}
 /* Inert driver: its waits are the stub sleeps below, never serviced. */
@@ -257,6 +259,15 @@ int main(int argc,char**argv){
   run(2100U);for(uint16_t r=400U;r<=1400U;r+=5U){raw=r;run(now+1U);}run(now+600U);
   printf("rise trips=%u stage=%u\n",trips,op.stage);
   assert(trips==1U&&op.stage==OVERPRESSURE_RELIEF);
+ }else if(!strcmp(mode,"nan")){
+  /* Invalid samples go out as NaN, never as the clamped 2000 psi; valid ones
+   * as their psi. Rail, calibrated full scale, then back in range. */
+  run(3000U);assert(published&&!published_nan&&last_published>250.0f&&last_published<270.0f);
+  const uint16_t invalid[]={4095U,3103U,3500U};
+  for(unsigned i=0;i<3;i++){raw=invalid[i];const unsigned before=published;run(now+500U);
+   assert(published>before+20U&&isnan(last_published)&&published_nan>=published-before-1U);}
+  raw=400U;run(now+200U);assert(!isnan(last_published)&&last_published>250.0f);
+  printf("nan published=%u nan=%u\n",published,published_nan);
  }else return 2;
  return 0;
 }
@@ -298,6 +309,7 @@ class PressureAcquisitionLiveness(unittest.TestCase):
     def test_stopped_acquisition_is_still_stale(self): self.run_mode('stall')
     def test_acquisition_that_never_starts_is_stale(self): self.run_mode('deadboot')
     def test_genuine_rise_after_settling_still_trips(self): self.run_mode('rise')
+    def test_invalid_samples_are_published_as_nan(self): self.run_mode('nan')
 
 
 if __name__ == '__main__':
