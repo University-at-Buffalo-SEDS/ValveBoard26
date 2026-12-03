@@ -161,7 +161,11 @@
       {"name": "power_current_can_attempts", "symbol": "g_valve_power_can", "byte_offset": 16},
       {"name": "power_current_can_accepted", "symbol": "g_valve_power_can", "byte_offset": 20},
       {"name": "power_current_can_failed", "symbol": "g_valve_power_can", "byte_offset": 24},
-      {"name": "power_current_can_last_tick", "symbol": "g_valve_power_can", "byte_offset": 28}
+      {"name": "power_current_can_last_tick", "symbol": "g_valve_power_can", "byte_offset": 28},
+      {"name": "valve_rails_published", "symbol": "g_valve_rails_published"},
+      {"name": "valve_rails_rejected", "symbol": "g_valve_rails_rejected"},
+      {"name": "valve_signals_published", "symbol": "g_valve_signals_published"},
+      {"name": "valve_current_zero_store_errors", "symbol": "g_valve_current_zero_store_errors", "maximum": 0}
     ]
   }
 }

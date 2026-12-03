@@ -303,6 +303,13 @@ SedsResult Valve_Command_handler(const SedsPacketView *pkt, void *user)
     thread_comm_note_overpressure_ack();
     return SEDS_OK;
   }
+  /* Calibration request: a flag for the Data Acquisition thread, which
+   * checks the board is idle. No control queue, no valve. */
+  if (pkt != NULL && pkt->payload != NULL && pkt->payload_len == 1U &&
+      pkt->payload[0] == CMD_CURRENT_ZERO) {
+    thread_comm_note_current_zero_request();
+    return SEDS_OK;
+  }
 
   (void)user;
 

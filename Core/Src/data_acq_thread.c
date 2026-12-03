@@ -7,6 +7,9 @@
 #include "tx_api.h"
 #include "telemetry_rates.h"
 #include "power_i2c_recovery.h"
+#include "valve_sensors_report.h"
+
+#include <math.h>
 
 extern I2C_HandleTypeDef hi2c2;
 extern ADC_HandleTypeDef hadc3;
@@ -181,6 +184,29 @@ static void data_acq_report_pressure(void)
     }
 }
 
+/* Sensor reporting beyond the tank PT (valve_sensors_report.h): the rails
+ * and zero capture after each power pass, the digital levels every pass.
+ * Kept apart from the pressure path. */
+static void data_acq_report_sensors(void)
+{
+    float rails[4] = {NAN, NAN, NAN, NAN};
+    if (ltc2990_voltage_ready != 0U) {
+        LTC2990_Get_Values(&ltc2990_voltage_handle, rails);
+    }
+    valve_sensors_power_pass(rails,
+                             ltc2990_voltage_ready != 0U ? LTC2990_Get_Vcc_V(&ltc2990_voltage_handle) : NAN,
+                             ltc2990_current_ready != 0U
+                                 ? LTC2990_Get_Differential_V(&ltc2990_current_handle, CURRENT_TELEMETRY_CHANNEL_INDEX)
+                                 : NAN);
+}
+
+/* LTC2990 conversion waits: the 50 Hz pressure sample, then the signals. */
+static void data_acq_wait_service(void)
+{
+    data_acq_report_pressure();
+    valve_sensors_poll_signals();
+}
+
 /* A monitor reset by a supply dip (servo-move transient) still ACKs but
  * returns to its power-on mode, internal temperature only: its voltage or
  * current never converts again until it is configured anew. */
@@ -218,6 +244,7 @@ static void data_acq_report_power(void)
 
     data_acq_last_power_ticks = now;
     data_acq_report_pressure();
+    data_acq_report_sensors();
     const uint8_t lost = data_acq_power_monitor_lost(&ltc2990_voltage_handle, &ltc2990_voltage_ready) |
                          data_acq_power_monitor_lost(&ltc2990_current_handle, &ltc2990_current_ready);
     if (lost != 0U) {
@@ -236,12 +263,14 @@ void data_acq_thread_entry(ULONG initial_input)
      * (a reset by a servo-move transient leaves only TINT enabled) holds each
      * read up to 100 ms per channel; keep the 50 Hz pressure sample, which the
      * overpressure stale check and the station rely on, running inside it. */
-    LTC2990_Set_Wait_Service(data_acq_report_pressure);
+    LTC2990_Set_Wait_Service(data_acq_wait_service);
     data_acq_ltc2990_init();
+    valve_sensors_init();
 
     for (;;) {
         const ULONG cycle_started = tx_time_get();
         data_acq_report_pressure();
+        valve_sensors_poll_signals();
         data_acq_retry_power_init();
         if ((ltc2990_voltage_ready != 0U) || (ltc2990_current_ready != 0U)) {
             data_acq_report_power();

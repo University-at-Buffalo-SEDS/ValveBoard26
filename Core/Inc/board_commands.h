@@ -12,6 +12,10 @@ enum valve_commands {
     /* Operator acknowledgement of the board overpressure latch. Accepted
      * only below the relief pressure; never moves a valve. */
     CMD_OVERPRESSURE_ACK = 16,
+    /* Capture the U6 total-current no-load zero (valve_sensors.h). The Data
+     * Acquisition thread accepts it only in Startup or Idle, not aborted,
+     * pilot off; it never moves a valve and reports by WARNING text. */
+    CMD_CURRENT_ZERO = 17,
 };
 enum actuator_commands {
     CMD_NITROGEN_CLOSE = 12,

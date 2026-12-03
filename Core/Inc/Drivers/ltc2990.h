@@ -14,6 +14,7 @@
 #define V2_MSB_REG          (0x08)
 #define V3_MSB_REG          (0x0A)
 #define V4_MSB_REG          (0x0C)
+#define VCC_MSB_REG         (0x0E)
 
 #define MODE_DUAL_DIFF      (0x06)
 #define VOLTAGE_MODE_MASK   (0x07)
@@ -23,6 +24,11 @@
 #define CTRL_ALL            (3U << 3)
 
 #define SINGLE_ENDED_LSB    (5.0f / 16384.0f)
+/* Differential V1-V2 / V3-V4: 15-bit signed code. */
+#define DIFFERENTIAL_LSB    (19.42e-6f)
+/* VCC register: VCC = 2.5 V + code14 x 305.18 uV (datasheet Table 9). */
+#define VCC_OFFSET_V        (2.5f)
+#define VCC_LSB             (305.18e-6f)
 
 #define LTC2990_I2C_ADDRESS_CURRENT (0x4C)
 #define LTC2990_I2C_ADDRESS_VOLTAGE (0x4D)
@@ -61,6 +67,11 @@ typedef struct {
     uint8_t i2c_address;
     LTC2990_Role_t role;
     float last_values[4];
+    /* Current role: V1-V2 and V3-V4 at the pins (V), NaN when unread. */
+    float last_diff_v[2];
+    /* Voltage role: the device's own VCC (the board 3.3 V rail), NaN when
+     * the register held no new conversion. */
+    float last_vcc_v;
     TX_MUTEX *i2c_mutex;
 } LTC2990_Handle_t;
 
@@ -89,6 +100,11 @@ float LTC2990_Code_To_Single_Ended_Voltage(LTC2990_Handle_t *handle,
                                            uint16_t code14,
                                            uint8_t channel);
 float LTC2990_Code15_To_CurrentA(uint16_t raw15);
+float LTC2990_Code15_To_DifferentialV(uint16_t raw15);
+/* Latest pin differential (current role) and VCC (voltage role) of the
+ * last LTC2990_Step; NaN when unread. */
+float LTC2990_Get_Differential_V(LTC2990_Handle_t *handle, uint8_t pair);
+float LTC2990_Get_Vcc_V(LTC2990_Handle_t *handle);
 
 int8_t LTC2990_Read_Register(LTC2990_Handle_t *handle, uint8_t reg_address, uint8_t *data);
 int8_t LTC2990_Write_Register(LTC2990_Handle_t *handle, uint8_t reg_address, uint8_t data);

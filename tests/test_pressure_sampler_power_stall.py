@@ -227,6 +227,12 @@ SedsResult log_telemetry_asynchronous(SedsDataType type,const void*d,size_t n,si
  return SEDS_OK;
 }
 
+/* Sensor reporting (valve_sensors.c) is outside this model. */
+float valve_sensors_total_current_a(float d){return d;}
+void valve_sensors_init(void){}
+void valve_sensors_power_pass(const float r[4],float v,float d){(void)r;(void)v;(void)d;}
+void valve_sensors_poll_signals(void){}
+
 /* recovery_prepare_outputs from main_thread.c. The servo move is the fault. */
 typedef struct{int unused;}Solenoid_t;
 static Solenoid_t pilot_solenoid;static uint8_t g_outputs_initialized=1U;static unsigned moves;

@@ -203,6 +203,10 @@ void thread_comm_overpressure_release(void);
 uint8_t thread_comm_request_overpressure_abort(uint64_t at_ms, uint32_t detail, uint64_t original_utc);
 void thread_comm_note_overpressure_ack(void);
 uint8_t thread_comm_take_overpressure_ack(void);
+/* VALVE_COMMAND 17: a request for the Data Acquisition thread to capture the
+ * U6 current zero (valve_sensors.h). A flag only; it moves nothing. */
+void thread_comm_note_current_zero_request(void);
+uint8_t thread_comm_take_current_zero_request(void);
 
 /* Link loss excludes Idle; other automatic safety rules remain unchanged. */
 uint8_t thread_comm_request_heartbeat_abort(void);

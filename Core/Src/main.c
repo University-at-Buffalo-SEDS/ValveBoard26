@@ -661,11 +661,23 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(Solenoid_GPIO_Port, &GPIO_InitStruct);
 
+  /*Configure GPIO pin : DUMP_SIGNAL_Pin */
+  GPIO_InitStruct.Pin = DUMP_SIGNAL_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(DUMP_SIGNAL_GPIO_Port, &GPIO_InitStruct);
+
   /*Configure GPIO pin : Continuity_Pin */
   GPIO_InitStruct.Pin = Continuity_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_PULLDOWN;
   HAL_GPIO_Init(Continuity_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : NO_SIGNAL_Pin PILOT_SIGNAL_Pin */
+  GPIO_InitStruct.Pin = NO_SIGNAL_Pin|PILOT_SIGNAL_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /*Configure GPIO pins : BLUE_LED_Pin BUZZER_Pin */
   GPIO_InitStruct.Pin = BLUE_LED_Pin|BUZZER_Pin;

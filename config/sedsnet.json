@@ -718,6 +718,38 @@
       "priority": 0
     },
     {
+      "rust": "FillValvePowerRails",
+      "name": "VALVE_POWER_RAILS",
+      "doc": "Valve board power monitors, 1 Hz: 12 V, VBATT, 7 V, 7 V dump, 3.3 V (V); total current (A); U6 V1-V2 differential, stored no-load zero (V); VBATT at the zero capture (V). NaN = not read.",
+      "class": "Data",
+      "element": {
+        "kind": "Static",
+        "data_type": "Float32",
+        "count": 9
+      },
+      "endpoints": [
+        "ActuatorGroundStation"
+      ],
+      "reliable": "Unordered",
+      "priority": 0
+    },
+    {
+      "rust": "FillValveSignals",
+      "name": "VALVE_SIGNALS",
+      "doc": "Valve board digital levels (0/1): continuity, N.O. signal, dump signal, umbilical pilot signal, pilot solenoid command. On change and every 1 s.",
+      "class": "Data",
+      "element": {
+        "kind": "Static",
+        "data_type": "Float32",
+        "count": 5
+      },
+      "endpoints": [
+        "ActuatorGroundStation"
+      ],
+      "reliable": "Unordered",
+      "priority": 0
+    },
+    {
       "rust": "BoardRecoveryRequest",
       "name": "BOARD_RECOVERY_REQUEST",
       "id": 200,

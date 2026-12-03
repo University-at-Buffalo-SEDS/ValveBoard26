@@ -98,6 +98,21 @@ Reports are `WARNING` text, re-sent every second while latched, for example
 `Valve Board overpressure relief: 912 psi [R3]` (stage code and trip number
 in brackets). GroundStation overpressure settings change only its own layer.
 
+## Hardware notes
+
+- Sensors and pins (schematic rev A): tank PT on PB13 (ADC3 IN5, 500 Hz);
+  U6 total current (0x4C) and U7 rails (0x4D: 12 V, VBATT, 7 V, 7 V dump
+  and its 3.3 V VCC) on I2C2 PA8/PA9; continuity PB15; the umbilical
+  N.O. signal PC6, dump signal PB12 and pilot signal PC7, read as plain
+  inputs; the pilot solenoid command is the PB11 output latch. All of them
+  are published (`OX_TANK_PRESSURE`, `VALVE_POWER_RAILS`, `VALVE_SIGNALS`;
+  [docs/data-pipeline.md](docs/data-pipeline.md) §3.1).
+- The Hall current sense (ACS724 into U13A, gain 7) is saturated as built
+  (0.5 V × 7 = 3.5 V at 0 A, above the 3.3 V rail), so PC0 is not sampled,
+  logged or reported.
+- The U6 total current takes a stored no-load zero (`VALVE_COMMAND` 17):
+  [docs/hardware/total-current-sense.md](docs/hardware/total-current-sense.md).
+
 ## Regenerating with STM32CubeMX
 
 Open the checked-in `.ioc` file and generate with the CMake toolchain. Keep user

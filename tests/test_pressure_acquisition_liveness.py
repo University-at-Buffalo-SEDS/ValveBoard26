@@ -99,6 +99,9 @@ void LTC2990_Set_Wait_Service(void(*)(void));
 int8_t LTC2990_Configuration_Lost(LTC2990_Handle_t*);
 void telemetry_ltc2990_update_voltage(LTC2990_Handle_t*);
 void telemetry_ltc2990_update_current(LTC2990_Handle_t*);
+#define CURRENT_TELEMETRY_CHANNEL_INDEX (0U)
+float LTC2990_Get_Differential_V(LTC2990_Handle_t*,uint8_t);
+float LTC2990_Get_Vcc_V(LTC2990_Handle_t*);
 '''
 
 POWER = r'''#pragma once
@@ -168,6 +171,14 @@ void telemetry_ltc2990_update_current(LTC2990_Handle_t*h){(void)h;tx_thread_slee
 bool power_i2c_needs_recovery(I2C_HandleTypeDef*h){(void)h;return false;}
 UINT pressure_sd_init(pressure_transducer_t*s){(void)s;return 0;}
 HAL_StatusTypeDef power_i2c_recover(I2C_HandleTypeDef*h){(void)h;return HAL_OK;}
+
+/* Sensor reporting (valve_sensors.c) is outside this model. */
+float valve_sensors_total_current_a(float d){return d;}
+void valve_sensors_init(void){}
+void valve_sensors_power_pass(const float r[4],float v,float d){(void)r;(void)v;(void)d;}
+void valve_sensors_poll_signals(void){}
+float LTC2990_Get_Differential_V(LTC2990_Handle_t*h,uint8_t p){(void)h;(void)p;return 0.0f;}
+float LTC2990_Get_Vcc_V(LTC2990_Handle_t*h){(void)h;return 0.0f;}
 
 /* recovery_prepare_outputs from main_thread.c with inert output drivers. */
 typedef struct{int unused;}Solenoid_t;

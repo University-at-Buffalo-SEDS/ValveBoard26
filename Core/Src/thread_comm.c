@@ -225,6 +225,7 @@ static uint8_t overpressure_burn_locked(void)
  * the operator acknowledges. Cleared only by that acknowledgement. */
 static uint8_t g_overpressure_relief_owned;
 static _Atomic uint8_t g_overpressure_ack_requested;
+static _Atomic uint8_t g_current_zero_requested;
 uint8_t thread_comm_overpressure_excluded(void)
 {
     if (!g_thread_comm_initialized ||
@@ -299,6 +300,14 @@ void thread_comm_note_overpressure_ack(void)
 uint8_t thread_comm_take_overpressure_ack(void)
 {
     return atomic_exchange_explicit(&g_overpressure_ack_requested, 0U, memory_order_acq_rel);
+}
+void thread_comm_note_current_zero_request(void)
+{
+    atomic_store_explicit(&g_current_zero_requested, 1U, memory_order_release);
+}
+uint8_t thread_comm_take_current_zero_request(void)
+{
+    return atomic_exchange_explicit(&g_current_zero_requested, 0U, memory_order_acq_rel);
 }
 uint8_t thread_comm_safety_report_claim(thread_comm_safety_report_t *out)
 {

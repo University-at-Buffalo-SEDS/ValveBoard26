@@ -57,6 +57,7 @@ static UINT thread_comm_request_accepted_launch_manual_abort(uint64_t t){(void)t
 static UINT thread_comm_launch_original_accepted(uint64_t t,const char*s,uint32_t n){(void)t;(void)s;(void)n;return 0;}
 static UINT admit_timed_launch(const SedsPacketView*p){(void)p;return thread_comm_admit_network(CMD_SEQUENCE,0);}
 static void thread_comm_note_overpressure_ack(void){}
+static void thread_comm_note_current_zero_request(void){}
 static UINT thread_comm_request_manual_abort(void){++aborts;aborted=1;return TX_SUCCESS;}
 static UINT thread_comm_request_manual_abort_original_utc(uint64_t t){(void)t;return thread_comm_request_manual_abort();}
 static UINT thread_comm_request_automatic_abort(void){return thread_comm_request_manual_abort();}

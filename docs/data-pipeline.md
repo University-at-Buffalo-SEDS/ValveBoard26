@@ -20,7 +20,8 @@ flowchart LR
   subgraph Sensors
     PT["OX-tank PT<br/>PB13 PRESS_IN"]
     CONT["Launch continuity<br/>PB15 GPIO in"]
-    PWR["LTC2990 x2<br/>I2C2 0x4D volts, 0x4C amps"]
+    UMB["Umbilical inputs<br/>PC6 N.O., PB12 dump, PC7 pilot"]
+    PWR["LTC2990 x2<br/>I2C2 0x4D volts + VCC, 0x4C amps"]
     DIE["MCU die temp + VREFINT<br/>ADC1 internal"]
   end
   subgraph Acquisition
@@ -30,13 +31,14 @@ flowchart LR
     DMA -->|"HT/TC IRQ every 16 ms"| ISR["capture() ISR<br/>4 alternate samples"]
     DMA -->|"latest sample, polled every 20 ms"| DAQT["Data Acquisition thread"]
     PWR -->|"polled 1 Hz"| DAQT
+    UMB -->|"polled 50 Hz"| DAQT
     CONT -->|"polled 100 Hz"| SAFE["Safety thread"]
     DIE -->|"polled 0.2 Hz"| HEALTH["board_health_poll"]
   end
   ISR -->|"TX_QUEUE, 32 batches"| SDT["PT SD transmit thread"]
   DAQT -->|"overpressure_sample_t snapshot"| MAIN["Main thread<br/>overpressure, vent, valves"]
   SAFE -->|"abort request, continuity-loss time"| MAIN
-  DAQT -->|"OX_TANK_PRESSURE 50 Hz<br/>BATTERY_VOLTAGE/CURRENT 1 Hz"| ROUTER["SEDSnet router<br/>Telemetry thread"]
+  DAQT -->|"OX_TANK_PRESSURE 50 Hz<br/>BATTERY_VOLTAGE/CURRENT, VALVE_POWER_RAILS 1 Hz<br/>VALVE_SIGNALS on change + 1 Hz"| ROUTER["SEDSnet router<br/>Telemetry thread"]
   SDT -->|"VALVE_PRESSURE_SD_V1 62.5 pkt/s"| ROUTER
   MAIN -->|"UMBILICAL_STATUS, WARNING, ACTUATOR_COMMAND, FLIGHT_STATE"| ROUTER
   HEALTH -->|"BOARD_HEALTH 0.2 Hz"| ROUTER
@@ -69,7 +71,10 @@ sequenceDiagram
     ACQ->>NET: OX_TANK_PRESSURE (f32), unless settling
   end
   loop every 1 s
-    ACQ->>NET: BATTERY_VOLTAGE, BATTERY_CURRENT (LTC2990)
+    ACQ->>NET: BATTERY_VOLTAGE, BATTERY_CURRENT, VALVE_POWER_RAILS (LTC2990)
+  end
+  loop every 20 ms (and during LTC2990 waits)
+    ACQ->>NET: VALVE_SIGNALS when a level changed, else every 1 s
   end
   loop every 10 ms
     SAFE->>SAFE: heartbeat age, continuity pin
@@ -130,10 +135,10 @@ that is about 3.54 Mbit/s.
 | Sample rate | 500 Hz, TIM3 | 500 Hz | on demand: trigger, then 10 ms conversion (`ltc2990.c:150-152`) | same | – | on demand |
 | Read rate | 50 Hz: newest ring entry (`pressure_transducer_driver.c:119-131`) | 250 Hz: every second conversion of each half ring (`pressure_sd.c:104`) | 1 Hz (`data_acq_thread.c:19,189`) | 1 Hz | 100 Hz | 0.2 Hz (`board_temperature.c:16`) |
 | Filtering | none. Point sample, ≤ 2 ms old. Decimation without anti-aliasing | none. Decimation by 2 | none | none | **no debounce**: one sample acts | none |
-| Processing | linear: `psi = (code − 0)·2000/(3103 − 0)`. Codes ≤ 8 give 0 psi; result clamped to 0–2000 (`pressure_transducer_driver.c:6-28,77-103`). Not published for 1000 ms after ADC start (`PRESSURE_TRANSDUCER_SETTLE_MS`) | same conversion, done in the thread (`pressure_sd.c:195`). The ISR drops samples during the settle window (`pressure_sd.c:76`) | `code·5/16384·5.7` (`ltc2990.h:25,31`, `ltc2990.c:281-299`) | `code·19.42 µV/(0.02·10k/81.5k)`, then `·0.58047616 − 1.4267476` (`ltc2990.h:35-43`, `ltc2990.c:301-311,358-368`). NaN is dropped (`ltc2990.c:23-26`) | `GPIO_PIN_SET` = present (`safety_thread.c:20-22`) | factory TS_CAL1/2 and VREFINT_CAL (`board_temperature.c:19-29`) |
-| Units / calibration | psi, fixed in firmware. No runtime calibration. Load-cell temperature compensation does not apply | psi plus raw 12-bit code | V | A | – | 0.01 °C, packed into health word 1 |
+| Processing | linear: `psi = (code − 0)·2000/(3103 − 0)`. Codes ≤ 8 give 0 psi; result clamped to 0–2000 (`pressure_transducer_driver.c:6-28,77-103`). Not published for 1000 ms after ADC start (`PRESSURE_TRANSDUCER_SETTLE_MS`) | same conversion, done in the thread (`pressure_sd.c:195`). The ISR drops samples during the settle window (`pressure_sd.c:76`) | `code·5/16384·5.7` (`ltc2990.h:25,31`, `ltc2990.c:281-299`) | `code·19.42 µV/(0.02·10k/81.5k)`, then `·0.58047616 − 1.4267476`; with a stored no-load zero `(V1 − V2 − zero)·407.5 A/V·0.58047616` (`valve_sensors.h` `valve_current_amps`) (`ltc2990.h:35-43`, `ltc2990.c:301-311,358-368`). NaN is dropped (`ltc2990.c:23-26`) | `GPIO_PIN_SET` = present (`safety_thread.c:20-22`) | factory TS_CAL1/2 and VREFINT_CAL (`board_temperature.c:19-29`) |
+| Units / calibration | psi, fixed in firmware. No runtime calibration. Load-cell temperature compensation does not apply | psi plus raw 12-bit code | V | A; no-load zero captured on command ([hardware/total-current-sense.md](hardware/total-current-sense.md)) | – | 0.01 °C, packed into health word 1 |
 | SD save | none on the VB | DAQ SD, every sample (see §4.3) | none | none | none | none |
-| Network type | `OX_TANK_PRESSURE` (id 265512518, f32×1; was `FUEL_TANK_PRESSURE`, id 79920485) | `VALVE_PRESSURE_SD_V1` (id 157797238, u8×44) | `BATTERY_VOLTAGE` f32×1 | `BATTERY_CURRENT` f32×1 | none. Only abort reasons and vent warnings carry it | `BOARD_HEALTH` u32×24 word 1 bits 16–31 |
+| Network type | `OX_TANK_PRESSURE` (id 265512518, f32×1; was `FUEL_TANK_PRESSURE`, id 79920485) | `VALVE_PRESSURE_SD_V1` (id 157797238, u8×44) | `BATTERY_VOLTAGE` f32×1; also `VALVE_POWER_RAILS`[1] | `BATTERY_CURRENT` f32×1; also `VALVE_POWER_RAILS`[5] with the raw differential and zero | raw level in `VALVE_SIGNALS`[0]; abort reasons and vent warnings carry the debounced state | `BOARD_HEALTH` u32×24 word 1 bits 16–31 |
 | Send rate | 50 Hz producer target (`telemetry_rates.h:5-7`) | one packet per 16 ms half ring (62.5 pkt/s, 4 samples each) | 1 Hz | 1 Hz | – | every 5 s (`board_health.c:27`) |
 | Reliability / priority | reliable Off, priority 0, endpoints GROUND_STATION + SD_CARD (`config/sedsnet.json`) | reliable Unordered, priority 0, endpoint VALVE_PRESSURE_LOG only | Unordered, 0 | Unordered, 0 | – | Off, 0 |
 | Egress policy | queued (`seds_router_log_queue_typed`, `telemetry.c:1527-1548`). CAN data band `0x106` (`board_can_priority.h:20-21`). The CAN TX queue drops frames older than 1000 ms (`can_tx_queue.c:11,105-108`) | Admission is refused while committed reliable traffic ≥ window − max(4, 25 %) (`pressure_sd_admission.h:254-293`). A refused batch keeps its bytes and clocks and retries every 1 ms; each call has a 200 ms budget (`pressure_sd.c:124-171,204-215`). Overflow of the 32-batch capture queue is a counted loss | queued, data band | queued, data band | – | `seds_router_log_bytes_ex(..., true)` (`board_health.c:49`) |
@@ -150,6 +155,50 @@ little-endian:
 | 20–43 | 4 × (raw u16 + psi f32), 4 ms apart |
 
 The encoder rejects raw > 4095 and psi outside 0–2000 (`pressure_sd_wire.h:353-354`).
+
+#### Power rails and digital levels (`Core/Src/valve_sensors.c`, `Core/Inc/valve_sensors.h`)
+
+Every other sensor the schematic (rev A) wires to the MCU is published to
+the GS. Both types go to `GROUND_STATION` only, reliable Unordered, priority
+0. The GS records them like any f32 type.
+
+`VALVE_POWER_RAILS` (f32 × 9, id 216877946), after each 1 Hz LTC2990 pass.
+NaN marks a value that was not read.
+
+| Index | Value | Source |
+|---|---|---|
+| 0 | 12 V rail (V) | U7 V1, ÷4 |
+| 1 | VBATT (V), same as `BATTERY_VOLTAGE` | U7 V2, ÷5.7 |
+| 2 | 7 V rail (V) | U7 V3, ÷2.5 |
+| 3 | 7 V dump rail (V) | U7 V4, ÷2.5 |
+| 4 | 3.3 V rail (V) | U7 VCC register, 2.5 V + code × 305.18 µV, read without a status wait (NaN when no new conversion) |
+| 5 | Total current (A), same as `BATTERY_CURRENT` | U6, with the stored zero when there is one |
+| 6 | U6 V1 − V2 at the pins (V) | raw, 19.42 µV LSB |
+| 7 | Stored no-load zero (V at the pins), NaN when none | `VALVE_COMMAND` 17 |
+| 8 | VBATT when the zero was captured (V) | |
+
+`VALVE_SIGNALS` (f32 × 5, id 194638320), each 0.0 or 1.0 (pin high = 1).
+The Data Acquisition thread reads the pins every pass (20 ms) and inside
+LTC2990 conversion waits; it sends on any change and otherwise every 1 s.
+A refused publication is offered again on the next pass.
+
+| Index | Signal | Pin |
+|---|---|---|
+| 0 | Continuity (raw level, before the safety thread's debounce) | PB15, pull-down |
+| 1 | N.O. signal | PC6, umbilical J7 pin 3, input, no pull |
+| 2 | Dump signal | PB12, umbilical J7 pin 5, input, no pull |
+| 3 | Pilot signal | PC7, umbilical J7 pin 4, input, no pull |
+| 4 | Pilot solenoid command | PB11 output latch (ODR), read only |
+
+PC6, PB12 and PC7 were unconfigured before (reset state, analog). The
+schematic names them but not their direction, so the firmware reads them as
+plain inputs without a pull and only reports the level: an undriven line
+reads at random. Their meaning needs hardware confirmation.
+
+The total current's no-load zero, its divider-mismatch origin and the
+capture rules are in [hardware/total-current-sense.md](hardware/total-current-sense.md).
+The Hall current sense on PC0 (`Solenoid_Current`) is saturated as built and
+is deliberately not sampled.
 
 ### 3.2 Board status and event streams
 
@@ -191,7 +240,8 @@ sequenceDiagram
 
 - Valve command IDs (`Core/Inc/board_commands.h`): 0 pilot open, 1 vent (NO)
   open, 2 dump open, 3 pilot close, 4 vent close, 5 dump close, 6 Launch
-  sequence, 7 abort, 16 overpressure acknowledgement. Bit 0x80 tags an
+  sequence, 7 abort, 16 overpressure acknowledgement, 17 capture the U6
+  current zero (a flag for the Data Acquisition thread; it moves nothing). Bit 0x80 tags an
   automatic command, accepted only for 0–5 (`telemetry.c:313-319`).
 - The SEDSnet reliable ACK is returned only after the control queue owns the
   command. A full queue returns an error so the SDK retries
@@ -232,6 +282,7 @@ is 250 ms (sustain) + up to 20 ms (sample phase) + up to one main-loop pass.
 | OX-tank psi, 250 Hz raw + psi | no | yes, every sample | no | only as part of a downloaded DAQ CSV attached to a capture |
 | `OX_TANK_PRESSURE` 50 Hz | no | the type lists SD_CARD, but the DAQ records the 250 Hz archive instead | yes | every sample: raw row + derived `PRESSURE_TRANSDUCER_CALIBRATED` |
 | `BATTERY_VOLTAGE` / `_CURRENT` | no | the type lists SD_CARD | yes | raw rows + derived battery rows |
+| `VALVE_POWER_RAILS` / `VALVE_SIGNALS` | no | no | yes | rows as received (generic f32 path) |
 | `UMBILICAL_STATUS` cmd 0–2 | no | – | yes | synthetic `VALVE_STATE` rows |
 | `UMBILICAL_STATUS` cmd 6 | no | – | yes | **not recorded** (it only drives the GS launch clock) |
 | `WARNING` (overpressure, vent) | no | the type lists SD_CARD | yes | `alerts` table |
@@ -334,8 +385,10 @@ No firmware was changed. Items are ordered by operational impact.
 5. **Live pressure is decimated without a filter.** A point sample is taken
    every 10th conversion. The 250 Hz archive likewise drops every second
    conversion (`pressure_sd.c:104`).
-6. **Unused configured ADC.** ADC2 IN6 (`Solenoid_Current`, PC0) is configured
-   (`main.c:242-290`) but never started or read.
+6. **Unused configured ADC, by design.** ADC2 IN6 (`Solenoid_Current`, PC0)
+   is configured (`main.c:242-290`) but never started or read. The Hall
+   amplifier feeding it (U13A, gain 7 on the ACS724's 0.5 V zero) is
+   saturated at every current, so the channel carries no information.
 7. **Stale comment.** `Core/Src/board_temperature.c:54` says "VB shares ADC12
    with pressure ADC2". The pressure ADC is ADC3 (`data_acq_thread.c:45`).
 8. **Sequence state is not recorded on the GS.** `UMBILICAL_STATUS` cmd 6

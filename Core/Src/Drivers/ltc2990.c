@@ -3,6 +3,7 @@
 #include "main.h"
 #include "sedsnet_config.h"
 #include "telemetry.h"
+#include "valve_sensors_report.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -108,6 +109,8 @@ int LTC2990_Init(LTC2990_Handle_t *handle,
     for (uint8_t i = 0U; i < 4U; i++) {
         handle->last_values[i] = NAN;
     }
+    handle->last_diff_v[0] = handle->last_diff_v[1] = NAN;
+    handle->last_vcc_v = NAN;
 
     if (HAL_I2C_IsDeviceReady(hi2c,
                               (uint16_t)(address << 1),
@@ -142,6 +145,8 @@ void LTC2990_Step(LTC2990_Handle_t *handle)
     for (uint8_t i = 0U; i < 4U; i++) {
         handle->last_values[i] = NAN;
     }
+    handle->last_diff_v[0] = handle->last_diff_v[1] = NAN;
+    handle->last_vcc_v = NAN;
     const uint32_t started = HAL_GetTick();
     const uint8_t voltage = handle->role == LTC2990_ROLE_VOLTAGE;
     const uint8_t channels = voltage ? 4U : 2U;
@@ -163,6 +168,23 @@ void LTC2990_Step(LTC2990_Handle_t *handle)
                         ? LTC2990_Code_To_Single_Ended_Voltage(handle,
                               (uint16_t)(raw15 & 0x3FFFU), i)
                         : LTC2990_Code15_To_CurrentA(raw15);
+                    if (!voltage) {
+                        handle->last_diff_v[i] = LTC2990_Code15_To_DifferentialV(raw15);
+                    }
+                }
+            }
+            /* VCC converts in every acquisition. The register is read
+             * without polling: DV marks a conversion not yet read, and a
+             * missing one (none since the last pass) stays NaN rather than
+             * adding a status wait. Reporting only. */
+            if (voltage && !isfinite(handle->last_vcc_v)) {
+                uint8_t msb = 0U;
+                uint8_t lsb = 0U;
+                if ((LTC2990_Read_Register(handle, VCC_MSB_REG, &msb) == 0) &&
+                    ((msb & 0x80U) != 0U) &&
+                    (LTC2990_Read_Register(handle, (uint8_t)(VCC_MSB_REG + 1U), &lsb) == 0)) {
+                    const uint16_t code14 = (uint16_t)((((uint16_t)msb & 0x3FU) << 8) | lsb);
+                    handle->last_vcc_v = VCC_OFFSET_V + (float)code14 * VCC_LSB;
                 }
             }
         }
@@ -307,6 +329,25 @@ float LTC2990_Code15_To_CurrentA(uint16_t raw15)
     return (float)code * a_per_count;
 }
 
+float LTC2990_Code15_To_DifferentialV(uint16_t raw15)
+{
+    int32_t code = (int32_t)(raw15 & 0x7FFFU);
+    if (code >= 0x4000) {
+        code -= 0x8000;
+    }
+    return (float)code * DIFFERENTIAL_LSB;
+}
+
+float LTC2990_Get_Differential_V(LTC2990_Handle_t *handle, uint8_t pair)
+{
+    return (handle != TX_NULL && pair < 2U) ? handle->last_diff_v[pair] : NAN;
+}
+
+float LTC2990_Get_Vcc_V(LTC2990_Handle_t *handle)
+{
+    return handle != TX_NULL ? handle->last_vcc_v : NAN;
+}
+
 int8_t LTC2990_Read_Register(LTC2990_Handle_t *handle, uint8_t reg_address, uint8_t *data)
 {
     if ((handle == TX_NULL) || (handle->hi2c == TX_NULL) || (data == TX_NULL)) {
@@ -357,12 +398,11 @@ void telemetry_ltc2990_update_voltage(LTC2990_Handle_t *ltc2990_handle)
 
 void telemetry_ltc2990_update_current(LTC2990_Handle_t *ltc2990_handle)
 {
-    float currents[4] = {NAN, NAN, NAN, NAN};
-
     LTC2990_Step(ltc2990_handle);
-    LTC2990_Get_Values(ltc2990_handle, currents);
 
-    float current = (currents[CURRENT_TELEMETRY_CHANNEL_INDEX] * CURRENT_DRAW_GAIN) +
-                    CURRENT_DRAW_OFFSET_A;
+    /* Same fit as before when no no-load zero is stored; with one, the zero
+     * replaces the fit offset (valve_sensors.h valve_current_amps). */
+    const float current = valve_sensors_total_current_a(
+        LTC2990_Get_Differential_V(ltc2990_handle, CURRENT_TELEMETRY_CHANNEL_INDEX));
     report_power_sample(1U, SEDS_DT_BATTERY_CURRENT, current);
 }

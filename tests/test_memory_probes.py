@@ -47,7 +47,8 @@ class MemoryProbeContractTests(unittest.TestCase):
                 + safety_thread
                 + telemetry_thread
                 + flight_state_cache
-                + (root / "Core/Src/app_threadx.c").read_text(),
+                + (root / "Core/Src/app_threadx.c").read_text()
+                + (root / "Core/Src/valve_sensors.c").read_text(),
             )
 
 
