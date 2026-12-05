@@ -41,6 +41,13 @@ if(FLIGHT_STATE_PROBE)
     add_compile_definitions(FLIGHT_STATE_PROBE=1)
 endif()
 
+# Bench valve control over the debug probe (tools/valve_swd_ui.py). A RAM
+# mailbox only SWD can write; requests go through the normal command path.
+option(VALVE_SWD_CONTROL "Bench valve control over SWD (tools/valve_swd_ui.py)" ON)
+if(VALVE_SWD_CONTROL)
+    add_compile_definitions(VALVE_SWD_CONTROL=1)
+endif()
+
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
 include(cmake/packet_store.cmake)

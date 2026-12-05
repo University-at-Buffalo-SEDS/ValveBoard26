@@ -308,6 +308,58 @@ static void apply_automatic_valve(uint8_t command)
 
 static void apply_manual_valve_locked(void*context){apply_automatic_valve(*(const uint8_t*)context);}
 
+#ifdef VALVE_SWD_CONTROL
+/* ---- Bench valve control over the debug probe (tools/valve_swd_ui.py) ----
+ * The host writes `op` then bumps `request_seq` through SWD while the board
+ * runs. Each main-loop tick the request becomes the same local command an
+ * umbilical command would (thread_comm_send), so handle_command keeps every
+ * rule: abort, overpressure refusal, store readiness, launch ownership.
+ * Only physical SWD access can write it. Layout is fixed (version 1). */
+#define SWD_CONTROL_MAGIC 0x31435356UL   /* "VSC1" */
+enum { SWD_OP_NONE, SWD_OP_NO_OPEN, SWD_OP_NO_CLOSE, SWD_OP_DUMP_OPEN, SWD_OP_DUMP_CLOSE,
+       SWD_OP_PILOT_OPEN, SWD_OP_PILOT_CLOSE, SWD_OP_COUNT };
+#define SWD_RESULT_UNKNOWN_OP 0xE0UL
+typedef struct {
+    uint32_t magic;        /* SWD_CONTROL_MAGIC once the main thread runs */
+    uint32_t version;      /* 1 */
+    uint32_t request_seq;  /* host: bump after writing op */
+    uint32_t op;           /* host: SWD_OP_* */
+    uint32_t ack_seq;      /* board: request_seq it handled */
+    uint32_t result;       /* board: thread_comm_send status (0 queued) or SWD_RESULT_UNKNOWN_OP */
+    uint32_t outputs;      /* board: 1 NO open, 2 dump open, 4 pilot open, 8 aborted, 16 controls ready */
+    uint32_t heartbeat;    /* board: tx_time_get() each tick */
+} swd_control_t;
+volatile swd_control_t g_swd_control __attribute__((used));
+
+static void swd_control_service(void)
+{
+    static const thread_comm_msg_t k_ops[SWD_OP_COUNT] = {
+        0U, CMD_NORMALLY_OPEN_OPEN, CMD_NORMALLY_OPEN_CLOSE, CMD_DUMP_OPEN, CMD_DUMP_CLOSE,
+        CMD_PILOT_OPEN, CMD_PILOT_CLOSE };
+    volatile swd_control_t *m = &g_swd_control;
+    m->heartbeat = (uint32_t)tx_time_get();
+    m->outputs = (g_no_servo_open_state ? 1UL : 0UL) | (g_nitrous_servo_open_state ? 2UL : 0UL) |
+                 (g_pilot_valve_state ? 4UL : 0UL) | (g_aborted ? 8UL : 0UL) |
+                 (persistent_store_controls_ready() ? 16UL : 0UL);
+    const uint32_t seq = m->request_seq;
+    if (seq == m->ack_seq) return;
+    const uint32_t op = m->op;
+    m->result = (op > SWD_OP_NONE && op < SWD_OP_COUNT)
+        ? (uint32_t)thread_comm_send(k_ops[op], TX_NO_WAIT) : SWD_RESULT_UNKNOWN_OP;
+    m->ack_seq = seq;
+}
+
+static void swd_control_init(void)
+{
+    g_swd_control.ack_seq = g_swd_control.request_seq;  /* nothing left over from before a reset */
+    g_swd_control.version = 1U;
+    g_swd_control.magic = SWD_CONTROL_MAGIC;
+}
+#else
+static void swd_control_service(void) {}
+static void swd_control_init(void) {}
+#endif
+
 /* ---- Board tank overpressure protection (control owner only) ---- */
 #define OVERPRESSURE_REPORT_PERIOD_TICKS TX_TIMER_TICKS_PER_SECOND
 #define OVERPRESSURE_RETRY_TICKS ((TX_TIMER_TICKS_PER_SECOND >= 20U) ? (TX_TIMER_TICKS_PER_SECOND / 20U) : 1U)
@@ -672,8 +724,10 @@ void main_thread_entry(ULONG initial_input)
     (void)board_bootstrap_storage_bind_owner(bootstrap_stop_owner);
     status_report_bind_snapshot(current_status_snapshot);
     publish_all_umbilical_statuses();
+    swd_control_init();
     for (;;) {
         board_watchdog_progress(BOARD_WATCHDOG_CONTROL);
+        swd_control_service();
         thread_comm_service_board_recovery();
         board_bootstrap_storage_service();
         if (!persistent_store_controls_ready()&&!thread_comm_launch_continuity()&&!post_launch_reset_hold()) main_thread_force_outputs_safe_off();
