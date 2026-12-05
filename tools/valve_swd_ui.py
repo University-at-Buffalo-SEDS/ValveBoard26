@@ -33,6 +33,11 @@ from pathlib import Path
 from typing import Optional
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+import seds_stlink  # noqa: E402  (which ST-Link is the Valve Board's)
+
+EXPECTED_DEVICE_ID = 0x479   # STM32G491 (build.py EXPECTED_DEVICE_ID)
+APP_ADDR = 0x08008200        # the application image the firmware match reads
 SYMBOL = "g_swd_control"
 MAGIC = 0x31435356          # "VSC1", firmware SWD_CONTROL_MAGIC
 WORDS = 8                   # magic, version, request_seq, op, ack_seq, result, outputs, heartbeat
@@ -99,16 +104,20 @@ def symbol_address(elf: Path) -> int:
 class OpenOcd:
     """openocd as a child process, driven over its Tcl RPC port."""
 
-    def __init__(self, exe: Optional[str], port: int) -> None:
+    def __init__(self, exe: Optional[str], port: int, serial: Optional[str] = None) -> None:
         self.exe = exe or find_tool("openocd")
         if not self.exe:
             raise ToolError("openocd not found (brew install open-ocd).")
         self.port = port
+        self.serial = serial
         self.proc: Optional[subprocess.Popen] = None
         self.sock: Optional[socket.socket] = None
 
     def start(self) -> None:
-        cmd = [self.exe, "-f", "interface/stlink.cfg", "-f", "target/stm32g4x.cfg",
+        # A serial filter only with several probes attached: OpenOCD 0.12 on
+        # macOS cannot read STLINK-V3 serials, so a lone V3 must go unfiltered.
+        pick = ["-c", f"adapter serial {self.serial}"] if self.serial else []
+        cmd = [self.exe, "-f", "interface/stlink.cfg", *pick, "-f", "target/stm32g4x.cfg",
                "-c", "gdb_port disabled", "-c", "telnet_port disabled", "-c", f"tcl_port {self.port}"]
         # No reset or halt: init only examines the target; memory goes over the AHB-AP.
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -308,6 +317,27 @@ def run_window(mb: Mailbox) -> None:
     root.mainloop()
 
 
+# ---------------------------------------------------------------- ST-Link
+def pick_stlink(explicit: Optional[str], elf: Path) -> Optional[str]:
+    """The Valve Board's ST-Link when several are attached (its MCU, then its
+    firmware: the build's .bin next to the ELF); not detected: a warning and
+    a numbered choice. None: a single probe (no filter needed)."""
+    image = elf.with_suffix(".bin")
+    say = lambda kind, msg: print(("warning: " if kind == "warn" else "") + msg)  # noqa: E731
+    try:
+        probes = seds_stlink.list_probes(seds_stlink.find_cli()) if seds_stlink.find_cli() and not explicit else []
+        if not explicit and len(probes) <= 1:
+            serial = None
+            det = seds_stlink.detect(seds_stlink.find_cli(), EXPECTED_DEVICE_ID, None, APP_ADDR, "the Valve Board")
+            if det.warning and det.probes:
+                say("warn", det.warning + "; the mailbox check below refuses any other board")
+            return serial
+        return seds_stlink.choose(seds_stlink.find_cli(), EXPECTED_DEVICE_ID, image if image.exists() else None,
+                                  APP_ADDR, explicit=explicit, say=say, board="the Valve Board")
+    except seds_stlink.StlinkError as e:
+        raise ToolError(str(e))
+
+
 # ---------------------------------------------------------------- main
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -316,6 +346,7 @@ def main() -> int:
     ap.add_argument("--elf")
     ap.add_argument("--openocd")
     ap.add_argument("--port", type=int, default=6666)
+    ap.add_argument("--serial", help="ST-Link serial (default: detect the Valve Board; env SEDS_STLINK_SERIAL)")
     args = ap.parse_args()
     if args.action == "send" and not args.op:
         ap.error("send needs an op: " + ", ".join(sorted(OPS)))
@@ -324,7 +355,8 @@ def main() -> int:
         elf = find_elf(args.elf)
         addr = symbol_address(elf)
         print(f"{elf.relative_to(REPO) if elf.is_relative_to(REPO) else elf}: {SYMBOL} at 0x{addr:08x}")
-        ocd = OpenOcd(args.openocd, args.port)
+        serial = pick_stlink(args.serial, elf)
+        ocd = OpenOcd(args.openocd, args.port, serial)
         ocd.start()
         mb = Mailbox(ocd, addr)
         if args.action == "ui":
