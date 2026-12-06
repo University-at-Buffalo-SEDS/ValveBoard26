@@ -80,6 +80,7 @@ static int solenoidOn(int*p){(void)p;physical_on++;return 0;}
 static void solenoidOff(int*p){(void)p;physical_off++;}
 static void board_watchdog_progress(int tag){(void)tag;iterations++;assert(iterations<50);}
 static void board_bootstrap_storage_service(void){}
+static void swd_control_service(void){}
 static void retry_pending_status_reports(void){}
 static void publish_all_umbilical_statuses(void){}
 /* Pressure stays nominal here; tests/test_overpressure.py owns that service. */
