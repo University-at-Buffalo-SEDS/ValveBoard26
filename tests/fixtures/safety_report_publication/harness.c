@@ -265,6 +265,7 @@ int main(int argc,char**argv){
  assert(persistent_store_controls_ready()&&response[1]==0);
 
  assert(thread_comm_set_flight_state(6)==0);
+ assert(thread_comm_note_groundstation_heartbeat(12)==0);
  assert(thread_comm_request_local_abort(SAFETY_ABORT_HEARTBEAT,123,12,6,0,9000,1));
  safety_abort_diagnostic_t first=g_safety_first_abort;ticks=1;
  pthread_t t=begin_publisher();assert(enqueue_calls==1&&retained==0);

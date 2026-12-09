@@ -820,7 +820,7 @@ def run_network_simulation(
                     ),
                     # The simulator divides GroundStation router time by eight
                     # to match seven synchronized Renode machines. Keep the
-                    # resulting wire heartbeat safely below Valve's 5 s
+                    # resulting wire heartbeat safely below Valve's 10 s
                     # virtual watchdog deadline.
                     "GS_HEARTBEAT_INTERVAL_MS": "1000",
                     "GS_SIM_ROUTER_TIME_DIVISOR": "8",

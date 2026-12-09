@@ -109,7 +109,7 @@ higher priority. No thread uses time slicing.
 | Context | Priority | Period / trigger | Work | Source |
 |---|---|---|---|---|
 | Telemetry thread | 5 | `tx_thread_sleep(1)` loop | CAN RX drain (16 ms budget), discovery and `BOARD_HEALTH` poll, timesync, OTA, `process_all_queues_timeout(1)`, abort-report retry (at most 1/s) | `Core/Src/telemetry_thread.c:91-140`, `Core/Src/can_bus.c:188` |
-| Safety thread | 5 | every 10 ticks (`SAFETY_CHECK_PERIOD_TICKS`) | GS heartbeat timeout (5000 ms), continuity pin (debounced, 4 samples) | `Core/Src/safety_thread.c:17-19,131-158` |
+| Safety thread | 5 | every 10 ticks (`SAFETY_CHECK_PERIOD_TICKS`) | GS heartbeat timeout (10 s), continuity pin (debounced, 4 samples) | `Core/Src/safety_thread.c:17-19,131-158` |
 | Main thread | 6 | `tx_thread_sleep(1)` loop | overpressure, post-Launch vent, Launch sequence, up to 4 commands per pass, status publication | `Core/Src/main_thread.c:36,634-735` |
 | Data Acquisition thread | 7 (below Main, so an LTC2990 busy-wait never holds off control) | 20 ticks, minus work time, at least 1 | PT live sample and snapshot. LTC2990 power at 1 s, with failed-device retry every 5 s | `Core/Src/data_acq_thread.c:18-22,215-258`, `Core/Inc/telemetry_rates.h:5-27` |
 | PT SD transmit thread | 8 | blocks on capture queue | Converts and encodes 4-sample batches and publishes `VALVE_PRESSURE_SD_V1` | `Core/Src/pressure_sd.c:172-238` |
@@ -266,7 +266,7 @@ sequenceDiagram
 | Trust | a reading trips only while trusted; while untrusted (incl. floating) nothing automatic acts on the pressure. Lost on the first reading after boot/settle and on any invalid, stale or implausible sample. Judged on a 250 ms low-pass trend (the PT has 20 psi noise). Earned by (A) trend ≥ 750 psi and stable 3000 ms (no implausible step, trend never > 30 psi below its window high), (B) trend ≤ 30 psi, or (C) trend < 750 psi unless the first reading after boot/settle was > 950 psi. The earning reading restarts the 250 ms sustain. Untrusted ≥ 850 psi for 250 ms → N2/N2O close (before Launch) and a `[U]` warning only: not an abort | 3000 ms + 250 ms | `overpressure.h`, `overpressure.c` (`trusted`) |
 | Invalid / stale | raw ≥ 3103 or ≥ 4095, NaN or out of range → `F` fault. No valid sample for 2000 ms → `S` fault | 2000 ms | `overpressure.c:10-21,107-113` |
 | Acknowledge | cmd 16. Accepted only when no pilot window is running, a fresh sample exists and psi < 850. No valve moves | – | `overpressure.c:159-172` |
-| Heartbeat abort | no GS heartbeat for 5000 ms, armed after the first heartbeat, in Idle < state < Launch | checked every 10 ms | `safety_thread.c:53-81`, `thread_comm.c:846-854` |
+| Heartbeat abort | no GS heartbeat for 10 s before Launch, armed after the first heartbeat. Not in the overpressure main-valve window. At Startup/Idle only with Vent or Dump closed or Pilot open | checked every 10 ms | `safety_thread.c` `safety_check_heartbeat`, `thread_comm.c` `link_loss_armed_locked` |
 | Continuity abort | pin not `SET` for 4 consecutive samples → abort in Startup < state < Launch | 4 samples 10 ms apart: confirmed 30–40 ms after the break (`continuity_debounce.h`) | `safety_thread.c:83-102`, `thread_comm.c:835-843` |
 | Post-Launch auto-vent | link loss or a continuity break starts a countdown. The vent fires at max(start + 150 s, Launch + 60 s) | link loss is detected after 5 s | `vent_countdown.h:40-46` |
 | Abort safe state | vent open, dump open, pilot off. Statuses every 500 ms | – | `main_thread.c:168-187,461-486` |

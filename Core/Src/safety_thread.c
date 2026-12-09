@@ -16,7 +16,8 @@
 TX_THREAD safety_thread;
 
 #define SAFETY_THREAD_STACK_SIZE (4U * 1024U)
-#define SAFETY_HEARTBEAT_TIMEOUT_MS (5000ULL)
+/* A link that returns within this time aborts nothing. */
+#define SAFETY_HEARTBEAT_TIMEOUT_MS (10000ULL)
 #define SAFETY_CHECK_PERIOD_TICKS ((TX_TIMER_TICKS_PER_SECOND + 99U) / 100U)
 #ifndef CONTINUITY_PRESENT_STATE
 #define CONTINUITY_PRESENT_STATE GPIO_PIN_SET
@@ -59,24 +60,18 @@ static void safety_check_heartbeat(void)
     /* Read reception before local uptime to avoid a concurrent-update underflow. */
     const uint64_t now_ms = safety_now_ms();
 
-    if (thread_comm_heartbeat_abort_allowed() == 0U)
+    /* A board that boots before the GroundStation must remain safely idle:
+     * supervise only after its first heartbeat. The time restarts while the
+     * rule does not apply (Launch, Abort, untouched at Idle). */
+    if (last_heartbeat_ms == 0ULL || thread_comm_heartbeat_abort_allowed() == 0U)
     {
-        safety_heartbeat_missing_since_ms = 0ULL;
+        safety_heartbeat_missing_since_ms = now_ms;
         return;
     }
 
-    /* A board that boots before the GroundStation must remain safely idle.
-     * Arm link-loss supervision only after the first GroundStation heartbeat;
-     * from then on, loss of that established link still enters fail-safe. */
-    if (last_heartbeat_ms == 0ULL)
-    {
-        safety_heartbeat_missing_since_ms = 0ULL;
-        return;
-    }
-
-    safety_heartbeat_missing_since_ms = 0ULL;
-    if ((now_ms >= last_heartbeat_ms) &&
-        ((now_ms - last_heartbeat_ms) >= SAFETY_HEARTBEAT_TIMEOUT_MS))
+    const uint64_t since_ms = last_heartbeat_ms > safety_heartbeat_missing_since_ms
+                                  ? last_heartbeat_ms : safety_heartbeat_missing_since_ms;
+    if ((now_ms >= since_ms) && ((now_ms - since_ms) >= SAFETY_HEARTBEAT_TIMEOUT_MS))
     {
         safety_heartbeat_timeout_count++;
         safety_request_abort(SAFETY_ABORT_HEARTBEAT, "Valve safety abort: heartbeat timeout");

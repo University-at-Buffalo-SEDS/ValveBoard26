@@ -2,8 +2,24 @@
 
 Heartbeat freshness uses local ThreadX uptime, not network time or UTC.
 The heartbeat is sampled before the current time; a newer receive timestamp
-cannot underflow into an apparent timeout. The existing five-second timeout,
-flight-state gating, and latched safe-output behavior remain unchanged.
+cannot underflow into an apparent timeout.
+
+Before Launch, 10 s without the GroundStation heartbeat aborts the board: Vent
+and Dump open, Pilot closed, and the ABORT report goes out. It needs a first
+heartbeat. A link that returns within 10 s aborts nothing.
+
+- Above Idle: in every valve position, also with Pilot open in a test.
+- Startup and Idle: only when Vent or Dump is closed or Pilot is open. The board boots, and a
+  recovery reset to Startup or Idle returns, with both open, so an untouched bay
+  does not latch when the station restarts. A bay left with Vent or Dump closed
+  does. Test Fire fills at Idle. Tank pressure is not used: a disconnected sensor
+  reads about 0 psi.
+- Not during the overpressure main-valve window: that ends in its own Abort
+  after 3 s and is not cut short.
+- Never once Launch is accepted, also when the 10 s were already running; the
+  post-Launch auto-vent has its own rule.
+
+A continuity break aborts at once (4 samples, 30-40 ms) from Idle to Launch.
 
 The first local safety cause is retained in `g_safety_first_abort`.
 The telemetry thread submits that cause as the existing reliable ABORT data

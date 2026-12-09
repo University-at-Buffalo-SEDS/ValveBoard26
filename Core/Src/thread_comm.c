@@ -49,6 +49,8 @@ static uint8_t g_safety_report_closing;
 static uint8_t g_recovery_desired;
 static uint32_t g_recovery_expected_epoch;
 static uint32_t g_recovery_completed_epoch;
+/* Overpressure opened the main valve; cleared by the Abort that ends it. */
+static uint8_t g_overpressure_pilot;
 static uint8_t (*g_recovery_read_outputs)(uint32_t *);
 static uint8_t (*g_recovery_prepare)(uint8_t);
 static void (*g_recovery_finish)(void);
@@ -161,6 +163,7 @@ static void thread_comm_latch_abort_locked(uint8_t new_manual_intent)
     }
     board_abort_latch_set();
     g_thread_comm_abort = 1U;
+    g_overpressure_pilot = 0U;
 }
 
 
@@ -193,6 +196,21 @@ void thread_comm_service_safety_publication(void)
     if (tx_mutex_put(&g_thread_comm_state_mutex) != TX_SUCCESS)
         g_command_admission_fault = 1U;
 }
+/* Station link loss may abort: in every state before Launch, and at Startup/Idle
+ * only when a valve is away from the Abort position. The board boots and recovers
+ * into that position (Pilot closed, Vent and Dump open), so an untouched bay never
+ * latches on a station restart. The output mask is main_thread.c
+ * recovery_read_outputs: 1 Pilot, 2 Vent open, 4 Dump open. The overpressure main
+ * valve window ends in its own Abort and is not cut short. Called under the state
+ * owner. */
+static uint8_t link_loss_armed_locked(void)
+{
+    uint32_t mask = 0U;
+    if (g_safety_report_closing || board_launch_latch_is_set() || g_thread_comm_abort ||
+        g_overpressure_pilot || g_thread_comm_flight_state >= VALVE_FLIGHT_STATE_LAUNCH) return 0U;
+    return g_thread_comm_flight_state > VALVE_FLIGHT_STATE_IDLE || g_recovery_read_outputs == 0 ||
+        (g_recovery_read_outputs(&mask) & BOARD_RECOVERY_OUTPUTS_VALID) == 0U || mask != 6U;
+}
 uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
     uint64_t heartbeat_ms, uint32_t observed_state, uint32_t detail,
     uint64_t original_utc, uint8_t heartbeat_only)
@@ -200,9 +218,11 @@ uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,
     if (!reason || !g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t claimed = 0U;
-    if (!g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
-        g_thread_comm_flight_state > (heartbeat_only ? VALVE_FLIGHT_STATE_IDLE : VALVE_FLIGHT_STATE_STARTUP) &&
-        g_thread_comm_flight_state < VALVE_FLIGHT_STATE_LAUNCH) {
+    if (heartbeat_only
+            ? heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms && link_loss_armed_locked()
+            : !g_safety_report_closing && !board_launch_latch_is_set() && !g_thread_comm_abort &&
+              g_thread_comm_flight_state > VALVE_FLIGHT_STATE_STARTUP &&
+              g_thread_comm_flight_state < VALVE_FLIGHT_STATE_LAUNCH) {
         thread_comm_latch_abort_locked(0U);
         safety_record_first_abort(reason, at_ms, heartbeat_ms, observed_state, detail, 0U, original_utc);
         g_safety_report = (thread_comm_safety_report_t){.original_utc=original_utc, .reason=reason, .epoch=g_thread_comm_recovery_epoch};
@@ -242,6 +262,7 @@ uint8_t thread_comm_overpressure_effect(uint8_t flags, void (*apply)(void *), vo
         (!(flags & THREAD_COMM_OVERPRESSURE_REFUSE_ABORT) || !g_thread_comm_abort);
     if (allowed) {
         if (flags & THREAD_COMM_OVERPRESSURE_OWN_RELIEF) g_overpressure_relief_owned = 1U;
+        if (flags & THREAD_COMM_OVERPRESSURE_REFUSE_ABORT) g_overpressure_pilot = 1U;
         apply(context);
     }
     if (tx_mutex_put(&g_thread_comm_state_mutex) != TX_SUCCESS) g_command_admission_fault = 1U;
@@ -280,6 +301,7 @@ uint8_t thread_comm_request_overpressure_abort(uint64_t at_ms, uint32_t detail, 
     if (!g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t claimed = 0U;
+    g_overpressure_pilot = 0U;
     if (!g_thread_comm_abort && !overpressure_burn_locked()) {
         thread_comm_latch_abort_locked(0U);
         safety_record_first_abort(SAFETY_ABORT_OVERPRESSURE, at_ms, g_thread_comm_groundstation_heartbeat_ms,
@@ -404,7 +426,7 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_safety_report = (thread_comm_safety_report_t){0};
     g_safety_report_inflight_lease = g_safety_report_inflight_cause = g_safety_report_last_lease = 0U;
     g_safety_report_closing = 0U;
-    g_overpressure_relief_owned = 0U;
+    g_overpressure_relief_owned = g_overpressure_pilot = 0U;
     /* Queue initialization never reconstructs a physical operation from backup. */
     launch_revoke_locked();
     g_accepted_launch.initial_verified=0U;
@@ -613,8 +635,9 @@ uint8_t thread_comm_request_automatic_abort(void)
     return claimed;
 }
 
-/* Heartbeat loss alone is inert in Idle. Recheck current state and the
- * retained launch latch atomically with the existing Abort owner. */
+/* Active phases only; safety_thread.c uses thread_comm_request_local_abort.
+ * Recheck current state and the retained launch latch atomically with the
+ * existing Abort owner. */
 uint8_t thread_comm_request_heartbeat_abort(void)
 {
     uint8_t claimed = 0U;
@@ -854,12 +877,10 @@ uint8_t thread_comm_abort_allowed(void)
 /* Advisory only; the heartbeat claim rechecks under the state owner. */
 uint8_t thread_comm_heartbeat_abort_allowed(void)
 {
-    const uint8_t flight_state = thread_comm_get_flight_state();
-    return ((board_launch_latch_is_set() == 0U) &&
-            (flight_state > VALVE_FLIGHT_STATE_IDLE) &&
-            (flight_state < VALVE_FLIGHT_STATE_LAUNCH))
-               ? 1U
-               : 0U;
+    if (g_thread_comm_initialized == 0U ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
+    const uint8_t armed = link_loss_armed_locked();
+    return command_state_release() ? armed : 0U;
 }
 
 UINT thread_comm_apply_managed_flight_state(uint8_t state) { return thread_comm_apply_managed_flight_state_impl(state,0U,0U); }

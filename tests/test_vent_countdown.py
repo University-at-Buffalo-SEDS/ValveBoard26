@@ -495,7 +495,7 @@ class VentCountdownTests(unittest.TestCase):
         self.assertIn('#define VENT_AFTER_LINK_LOSS_MS 150000U', header)
         self.assertIn('#define VENT_BURN_GUARD_MS 60000U', header)
         self.assertIn('#define VENT_LINK_LOSS_DETECT_MS 5000U', header)
-        self.assertIn('#define SAFETY_HEARTBEAT_TIMEOUT_MS (5000ULL)', safety)
+        self.assertIn('#define SAFETY_HEARTBEAT_TIMEOUT_MS (10000ULL)', safety)
 
 
 if __name__ == '__main__':

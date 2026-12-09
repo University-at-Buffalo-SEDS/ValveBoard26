@@ -14,8 +14,8 @@
  * Pilot off) and latches it.
  *
  * Timing, all on the board's own monotonic clock:
- *  - Link lost: no GroundStation heartbeat for VENT_LINK_LOSS_DETECT_MS (the
- *    same 5 s as the pre-Launch heartbeat abort). The countdown is measured
+ *  - Link lost: no GroundStation heartbeat for VENT_LINK_LOSS_DETECT_MS (5 s;
+ *    the pre-Launch heartbeat abort waits 10 s). The countdown is measured
  *    from the LAST heartbeat, so the vent comes 150 s after the last
  *    heartbeat (detection itself happens 5 s in).
  *  - Continuity broken: from the first sample of a break the safety thread

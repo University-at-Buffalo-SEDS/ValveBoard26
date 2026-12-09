@@ -192,7 +192,7 @@ void thread_comm_service_safety_publication(void);
 /* Board tank overpressure protection (main control thread only). The effect
  * callback runs under the state owner: bounded GPIO/timer/RAM work only. */
 #define THREAD_COMM_OVERPRESSURE_OWN_RELIEF 1U   /* refuse Launch admission until acknowledged */
-#define THREAD_COMM_OVERPRESSURE_REFUSE_ABORT 2U /* no effect while Abort is latched */
+#define THREAD_COMM_OVERPRESSURE_REFUSE_ABORT 2U /* main valve open: no effect while Abort is latched, no link-loss Abort until it ends */
 #define THREAD_COMM_OVERPRESSURE_ANY_STATE 4U    /* ignore the Launch exclusion */
 uint8_t thread_comm_overpressure_excluded(void);
 uint8_t thread_comm_overpressure_effect(uint8_t flags, void (*apply)(void *), void *context);
@@ -208,7 +208,8 @@ uint8_t thread_comm_take_overpressure_ack(void);
 void thread_comm_note_current_zero_request(void);
 uint8_t thread_comm_take_current_zero_request(void);
 
-/* Link loss excludes Idle; other automatic safety rules remain unchanged. */
+/* request: active phases only. allowed: the link-loss rule applies now
+ * (docs/safety-abort-reporting.md). */
 uint8_t thread_comm_request_heartbeat_abort(void);
 uint8_t thread_comm_heartbeat_abort_allowed(void);
 /* Exact typed automatic ordinary-valve commands only; no launch/abort/pyro. */
