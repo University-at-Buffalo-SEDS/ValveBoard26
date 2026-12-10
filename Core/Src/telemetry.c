@@ -518,10 +518,12 @@ SedsResult Heartbeat_handler(const SedsPacketView *pkt, void *user)
     return SEDS_OK;
 
   g_heartbeat_handler_count++;
-  if (thread_comm_note_groundstation_heartbeat(telemetry_now_ms()) != TX_SUCCESS)
+  const uint64_t now_ms = telemetry_now_ms();
+  if (thread_comm_note_groundstation_heartbeat(now_ms) != TX_SUCCESS)
   {
     g_heartbeat_handler_error_count++;
   }
+  thread_comm_note_link_heartbeat(now_ms, network_stamp_of(pkt));
 
   return SEDS_OK;
 }

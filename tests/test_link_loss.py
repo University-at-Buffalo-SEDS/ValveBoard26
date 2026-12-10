@@ -161,36 +161,41 @@ int main(int argc, char **argv) {
 """
 
 
+def build(cls, harness=HARNESS, more=''):
+    """Compile a harness, with more production parts, as cls.exe."""
+    owner = (ROOT / 'Core/Src/thread_comm.c').read_text()
+    main = (ROOT / 'Core/Src/main_thread.c').read_text()
+    safety = (ROOT / 'Core/Src/safety_thread.c').read_text()
+    fixture = ast.parse((ROOT / 'tests/test_board_recovery_owner.py').read_text())
+    strings = [n.value for n in ast.walk(fixture)
+               if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    tx = next(s for s in strings if 'typedef unsigned UINT;' in s)
+    code = next(s for s in strings if 'PRODUCTION' in s and 'int main(void)' in s)
+    code = code[:code.index('int main(void)')].replace('PRODUCTION', owner)
+    servo = ''.join((ROOT / 'Drivers/Servo' / f).read_text() for f in ('servo_driver.h', 'servo_driver.c'))
+    servo = re.sub(r'(?m)^#(?:pragma once|include .*)$', '', servo)
+    parts = re.search(r'#define SAFETY_HEARTBEAT_TIMEOUT_MS .*', safety).group() + '\n'
+    parts += '\n'.join(function(main, n) for n in
+                       ('post_launch_reset_hold', 'recovery_read_outputs', 'recovery_prepare_outputs')) + '\n'
+    parts += '\n'.join(function(safety, n) for n in
+                       ('safety_request_abort', 'safety_check_heartbeat', 'safety_check_continuity')) + more
+    boot = main[main.index('    // Set initial valve positions'):]
+    boot = boot[:boot.index('    thread_comm_msg_t msg')]
+    harness = harness.replace('SERVO\n', servo, 1).replace('PRODUCTION_PARTS', parts, 1).replace('BOOT }', boot + '}', 1)
+    cls.tmp = tempfile.TemporaryDirectory(prefix='link-loss-')
+    cls.addClassCleanup(cls.tmp.cleanup)
+    p = pathlib.Path(cls.tmp.name)
+    (p / 'tx_api.h').write_text(tx)
+    (p / 'test.c').write_text('#include <stdlib.h>\n#include <stdbool.h>\n' + code + harness)
+    cls.exe = p / 'test'
+    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                    '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'), '-o', str(cls.exe)], check=True)
+
+
 class LinkLossTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        owner = (ROOT / 'Core/Src/thread_comm.c').read_text()
-        main = (ROOT / 'Core/Src/main_thread.c').read_text()
-        safety = (ROOT / 'Core/Src/safety_thread.c').read_text()
-        fixture = ast.parse((ROOT / 'tests/test_board_recovery_owner.py').read_text())
-        strings = [n.value for n in ast.walk(fixture)
-                   if isinstance(n, ast.Constant) and isinstance(n.value, str)]
-        tx = next(s for s in strings if 'typedef unsigned UINT;' in s)
-        code = next(s for s in strings if 'PRODUCTION' in s and 'int main(void)' in s)
-        code = code[:code.index('int main(void)')].replace('PRODUCTION', owner)
-        servo = ''.join((ROOT / 'Drivers/Servo' / f).read_text() for f in ('servo_driver.h', 'servo_driver.c'))
-        servo = re.sub(r'(?m)^#(?:pragma once|include .*)$', '', servo)
-        parts = re.search(r'#define SAFETY_HEARTBEAT_TIMEOUT_MS .*', safety).group() + '\n'
-        parts += '\n'.join(function(main, n) for n in
-                           ('post_launch_reset_hold', 'recovery_read_outputs', 'recovery_prepare_outputs')) + '\n'
-        parts += '\n'.join(function(safety, n) for n in
-                           ('safety_request_abort', 'safety_check_heartbeat', 'safety_check_continuity'))
-        boot = main[main.index('    // Set initial valve positions'):]
-        boot = boot[:boot.index('    thread_comm_msg_t msg')]
-        harness = HARNESS.replace('SERVO\n', servo, 1).replace('PRODUCTION_PARTS', parts, 1).replace('BOOT }', boot + '}', 1)
-        cls.tmp = tempfile.TemporaryDirectory(prefix='link-loss-')
-        cls.addClassCleanup(cls.tmp.cleanup)
-        p = pathlib.Path(cls.tmp.name)
-        (p / 'tx_api.h').write_text(tx)
-        (p / 'test.c').write_text('#include <stdlib.h>\n#include <stdbool.h>\n' + code + harness)
-        cls.exe = p / 'test'
-        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                        '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'), '-o', str(cls.exe)], check=True)
+        build(cls)
 
     def each(self, *scenarios, states=(0, 1, 2, 6)):
         for scenario in scenarios:

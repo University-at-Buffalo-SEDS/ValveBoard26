@@ -472,6 +472,22 @@ static uint8_t overpressure_refused(thread_comm_msg_t cmd){
     g_overpressure_pending|=1U;
     return 1U;
 }
+/* A manual Pilot open refused after a link loss: the actual state, then why. */
+static void service_pilot_refusal(void){
+#ifdef TELEMETRY_ENABLED
+    static ULONG attempt_ticks;
+    static uint8_t pending;
+    const ULONG now=tx_time_get();
+    if(thread_comm_take_pilot_refusal()){
+        (void)publish_umbilical_status(CMD_PILOT_OPEN,g_pilot_valve_state);
+        pending=1U;attempt_ticks=now-OVERPRESSURE_RETRY_TICKS;
+    }
+    if(!pending||(ULONG)(now-attempt_ticks)<OVERPRESSURE_RETRY_TICKS)return;
+    attempt_ticks=now;
+    if(log_telemetry_string_asynchronous(SEDS_DT_WARNING,
+        "Valve Board refused Pilot open: sent before or during a connection loss. Press open again.")==SEDS_OK)pending=0U;
+#endif
+}
 static void vent_operator_command(void);
 static void handle_command(thread_comm_msg_t cmd,uint32_t command_epoch){
     if(cmd==CMD_ABORT){(void)thread_comm_request_manual_abort();return;}
@@ -733,6 +749,7 @@ void main_thread_entry(ULONG initial_input)
         if (!persistent_store_controls_ready()&&!thread_comm_launch_continuity()&&!post_launch_reset_hold()) main_thread_force_outputs_safe_off();
         service_overpressure();
         service_vent_countdown();
+        service_pilot_refusal();
         service_launch_sequence_request();
 
         if (thread_comm_get_abort() != 0U)

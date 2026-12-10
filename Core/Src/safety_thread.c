@@ -60,6 +60,9 @@ static void safety_check_heartbeat(void)
     /* Read reception before local uptime to avoid a concurrent-update underflow. */
     const uint64_t now_ms = safety_now_ms();
 
+    if (now_ms >= last_heartbeat_ms && now_ms - last_heartbeat_ms >= THREAD_COMM_LINK_LOST_MS)
+        thread_comm_link_lost(last_heartbeat_ms);
+
     /* The time restarts while the rule does not apply (Launch, Abort, untouched
      * at Idle or before a first heartbeat). */
     if (thread_comm_heartbeat_abort_allowed() == 0U)

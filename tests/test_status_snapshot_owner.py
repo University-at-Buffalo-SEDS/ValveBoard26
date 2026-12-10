@@ -54,7 +54,7 @@ int main(void){SedsResult result;test_before_sdk=require_state_released;
   source=(ROOT/'Core/Src/thread_comm.c').read_text()
   helper=function(source,'thread_comm_status_snapshot_try')
   send=function(source,'thread_comm_send_owned_nowait')
-  admit=function(source,'thread_comm_admit_network')
+  admit='static uint8_t pilot_open_refused_locked(thread_comm_msg_t m,uint64_t t){(void)m;(void)t;return 0U;}\n'+function(source,'thread_comm_admit_network')
   run(r'''
 typedef uint8_t(*thread_comm_status_read_t)(uint8_t,uint8_t*);
 typedef unsigned UINT;typedef uint32_t thread_comm_msg_t;

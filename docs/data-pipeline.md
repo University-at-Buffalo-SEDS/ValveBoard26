@@ -207,6 +207,7 @@ is deliberately not sampled.
 | Valve output state | `UMBILICAL_STATUS` (Ordered, 200) | Immediately after every output change or refused command. All four are published every 500 ms, or every 500 ms while aborted. Pending reports retry every 100 ms. During Launch the pilot is reported every 100 ms | `[cmd_id, 0/1]`. IDs: 0 pilot, 1 normally-open (vent), 2 dump, 6 Launch sequence. The state is **read back from registers** (servo CCR, solenoid ODR) under the state owner, never cached (`main_thread.c:561-601`, `status_report_retry.h:20-45`). Stamped with router network time and deferred until it is known (`telemetry.c:1046-1102`) | `main_thread.c:30,34-37,82-109,471-486` |
 | Overpressure reports | `WARNING` (Unordered, 0) | On each trip, fault or acknowledgement. Re-announced every 1 s while latched. Retried every 50 ms | `Valve Board overpressure <stage>: <psi> psi [<code><trip>]` (`overpressure.c:217-243`) | `main_thread.c:310-354` |
 | Auto-vent reports | `WARNING` | On state change, and every 5 s while counting or vented | `vent_countdown_format_report` | `vent_countdown.h:44-46`, `main_thread.c:542-550` |
+| Pilot open refused | `WARNING` | Once per refused press, with a Pilot `UMBILICAL_STATUS`. Retried every 50 ms | `Valve Board refused Pilot open: ...` | `main_thread.c` `service_pilot_refusal` |
 | Automatic abort | `ABORT` string (Unordered, 0) | Once per abort epoch, retried at most 1/s | `SEDS_AUTO_ABORT_V1:<reason>` | `telemetry_thread.c:50-89` |
 | Manual abort echo | `ABORT` | On a received `VALVE_COMMAND` 7 | `Valve board abort command` | `telemetry.c:274-279,333-340` |
 | Launch | `FLIGHT_STATE` (Ordered, 16) = LAUNCH and `ACTUATOR_COMMAND` 14 (Ordered, 200) | Once, when the Launch is accepted, stamped at the command's network time | – | `main_thread.c:203-222` |
@@ -245,7 +246,7 @@ sequenceDiagram
   automatic command, accepted only for 0–5 (`telemetry.c:313-319`).
 - The SEDSnet reliable ACK is returned only after the control queue owns the
   command. A full queue returns an error so the SDK retries
-  (`telemetry.c:344-353`).
+  (`telemetry.c:344-353`). A refused command is acknowledged and not retried.
 - Application confirmation is the `UMBILICAL_STATUS` readback, published
   inside the same main-loop pass that applied the command.
 - Board-side latency from command receipt to output: at most one telemetry
@@ -267,6 +268,7 @@ sequenceDiagram
 | Invalid / stale | raw ≥ 3103 or ≥ 4095, NaN or out of range → `F` fault. No valid sample for 2000 ms → `S` fault | 2000 ms | `overpressure.c:10-21,107-113` |
 | Acknowledge | cmd 16. Accepted only when no pilot window is running, a fresh sample exists and psi < 850. No valve moves | – | `overpressure.c:159-172` |
 | Heartbeat abort | no GS heartbeat for 10 s before Launch. Not in the overpressure main-valve window. At Startup/Idle, and before a first heartbeat, only with Vent or Dump closed or Pilot open | checked every 10 ms | `safety_thread.c` `safety_check_heartbeat`, `thread_comm.c` `link_loss_armed_locked` |
+| Late manual Pilot open | refused from boot or 1.5 s without a GS heartbeat until heartbeats arrived for 1 s; then refused when stamped no later than the newest of them. Nothing else is refused | checked at admission | `thread_comm.c` `pilot_open_refused_locked` (`safety-abort-reporting.md`) |
 | Continuity abort | pin not `SET` for 4 consecutive samples → abort in Startup < state < Launch | 4 samples 10 ms apart: confirmed 30–40 ms after the break (`continuity_debounce.h`) | `safety_thread.c:83-102`, `thread_comm.c:835-843` |
 | Post-Launch auto-vent | link loss or a continuity break starts a countdown. The vent fires at max(start + 150 s, Launch + 60 s) | link loss is detected after 5 s | `vent_countdown.h:40-46` |
 | Abort safe state | vent open, dump open, pilot off. Statuses every 500 ms | – | `main_thread.c:168-187,461-486` |

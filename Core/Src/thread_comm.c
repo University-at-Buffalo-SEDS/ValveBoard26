@@ -52,6 +52,13 @@ static uint32_t g_recovery_completed_epoch;
 /* Recovery epoch in which overpressure opened the main valve, 0 none. Every
  * Abort and every completed recovery starts a new epoch, which ends the window. */
 static uint32_t g_overpressure_pilot_epoch;
+/* Station link as a manual Pilot open sees it. Stamps are the station's network
+ * stamp keys, *_ms is local uptime. State owner only. */
+static uint8_t g_link_hold;  /* Station not heard, or not yet for LINK_SETTLE_MS. */
+static uint8_t g_link_older; /* The last heartbeat was stamped before the cutoff. */
+static uint64_t g_link_cutoff, g_link_back_ms, g_link_last_ms;
+static uint64_t g_pilot_refused_stamp; /* One report per press, not per retry. */
+static _Atomic uint8_t g_pilot_refusal;
 static uint8_t (*g_recovery_read_outputs)(uint32_t *);
 static uint8_t (*g_recovery_prepare)(uint8_t);
 static void (*g_recovery_finish)(void);
@@ -430,6 +437,10 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_safety_report_closing = 0U;
     g_overpressure_relief_owned = 0U;
     g_overpressure_pilot_epoch = 0U;
+    g_link_hold = 1U; /* Until the station has been heard. */
+    g_link_older = 0U;
+    g_link_cutoff = g_link_back_ms = g_link_last_ms = g_pilot_refused_stamp = 0ULL;
+    g_pilot_refusal = 0U;
     /* Queue initialization never reconstructs a physical operation from backup. */
     launch_revoke_locked();
     g_accepted_launch.initial_verified=0U;
@@ -504,6 +515,55 @@ UINT thread_comm_publish_command_cutoff(uint64_t cutoff_ms)
     (void)tx_mutex_put(&g_thread_comm_state_mutex);
     return result;
 }
+/* heartbeat_ms is the heartbeat the caller found too old; a newer one wins. */
+void thread_comm_link_lost(uint64_t heartbeat_ms)
+{
+    if (!g_thread_comm_initialized ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return;
+    if (heartbeat_ms == g_thread_comm_groundstation_heartbeat_ms) {
+        g_link_hold = 1U;
+        g_link_back_ms = 0ULL;
+    }
+    (void)command_state_release();
+}
+/* The Actuator Board's rule. The hold ends once heartbeats have arrived for
+ * LINK_SETTLE_MS, so that an old queued heartbeat cannot set the cutoff; then
+ * only an open stamped after the newest of them passes. Two heartbeats in a row
+ * stamped before the cutoff (restarted station, clock set back) lower it, so a
+ * clock change cannot lock the operator out; a single late one does not. */
+void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
+{
+    if (!g_thread_comm_initialized ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return;
+    if (stamp == UINT64_MAX) stamp = 0ULL;
+    if (g_link_hold) {
+        if (g_link_back_ms == 0ULL || now_ms - g_link_last_ms >= THREAD_COMM_LINK_LOST_MS) {
+            g_link_back_ms = now_ms;
+            g_link_cutoff = stamp;
+        } else if (stamp > g_link_cutoff) g_link_cutoff = stamp;
+        g_link_last_ms = now_ms;
+        g_link_older = 0U;
+        if (now_ms - g_link_back_ms >= THREAD_COMM_LINK_SETTLE_MS) g_link_hold = 0U;
+    } else {
+        const uint8_t older = stamp < g_link_cutoff;
+        if (older && g_link_older) g_link_cutoff = stamp;
+        g_link_older = older;
+    }
+    (void)command_state_release();
+}
+/* Only the operator's open (untagged) comes here with CMD_PILOT_OPEN. Launch,
+ * tagged automatic opens and the overpressure opening have their own paths. */
+static uint8_t pilot_open_refused_locked(thread_comm_msg_t msg, uint64_t stamp)
+{
+    if (msg != CMD_PILOT_OPEN || !(g_link_hold || (g_link_cutoff != 0ULL && stamp <= g_link_cutoff))) return 0U;
+    if (stamp == 0ULL || stamp != g_pilot_refused_stamp) g_pilot_refusal = 1U;
+    g_pilot_refused_stamp = stamp;
+    return 1U;
+}
+uint8_t thread_comm_take_pilot_refusal(void)
+{
+    return atomic_exchange_explicit(&g_pilot_refusal, 0U, memory_order_acq_rel);
+}
 UINT thread_comm_admit_network(thread_comm_msg_t msg, uint64_t timestamp_ms)
 {
     if (g_thread_comm_initialized == 0U ||
@@ -511,7 +571,8 @@ UINT thread_comm_admit_network(thread_comm_msg_t msg, uint64_t timestamp_ms)
         return TX_MUTEX_ERROR;
     UINT result;
     if (g_command_admission_fault) result = THREAD_COMM_COMMIT_UNCERTAIN;
-    else if (g_thread_comm_abort || g_recovery_pending || !network_timestamp_allowed_locked(timestamp_ms))
+    else if (g_thread_comm_abort || g_recovery_pending || !network_timestamp_allowed_locked(timestamp_ms) ||
+             pilot_open_refused_locked(msg, timestamp_ms))
         result = THREAD_COMM_STALE_TIMESTAMP;
     else result = thread_comm_send_owned_nowait(msg);
     return command_state_release()?result:THREAD_COMM_COMMIT_UNCERTAIN;

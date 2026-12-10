@@ -28,6 +28,8 @@ static uint64_t now_ms, heartbeat, safety_heartbeat_missing_since_ms;
 static uint32_t aborted, allowed = 1, calls;
 static uint32_t safety_heartbeat_timeout_count;
 #define SAFETY_HEARTBEAT_TIMEOUT_MS 10000ULL
+#define THREAD_COMM_LINK_LOST_MS 1500ULL
+static inline void thread_comm_link_lost(uint64_t t) { (void)t; } /* tests/test_pilot_refusal.py */
 static uint64_t telemetry_event_clock_snapshot(void){return 9000;}
 static uint64_t safety_now_ms(void) { return now_ms; }
 static uint64_t thread_comm_get_groundstation_heartbeat_ms(void) { return heartbeat; }

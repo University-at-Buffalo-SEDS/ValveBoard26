@@ -1,0 +1,307 @@
+"""A manual Pilot open sent before or during a loss of the station link.
+
+Commands and heartbeats go through the production packet handlers, state owner,
+safety check and control functions; the SDK, time and registers are host stubs."""
+import pathlib
+import subprocess
+import unittest
+
+import test_link_loss
+from test_launch_abort_policy import function
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+STUBS = r"""
+#define TELEMETRY_ENABLED 1
+typedef int SedsResult;
+enum { SEDS_OK = 0, SEDS_BAD_ARG = -1, SEDS_IO = -9, SEDS_HANDLER_ERROR = -3 };
+enum { SEDS_DT_HEARTBEAT = 106, SEDS_DT_VALVE_COMMAND = 245583120, SEDS_DT_WARNING = 7 };
+typedef struct {
+    uint32_t ty; const char *sender; size_t sender_len; const uint8_t *payload; size_t payload_len;
+    uint64_t timestamp; uint16_t time_epoch;
+} SedsPacketView;
+#include "network_stamp.h"
+#include "ground_heartbeat_owner.h"
+static struct { void *r; } g_router = {(void *)1};
+static uint64_t station_ms; /* Launch age: the station's clock now. */
+static SedsResult seds_router_network_stamp_age_ms(void *r, uint16_t e, uint64_t t, uint8_t *k, int64_t *a) {
+    (void)r; (void)e; *k = 0; *a = (int64_t)station_ms - (int64_t)t; return SEDS_OK;
+}
+static int32_t seds_pkt_get_u8(const SedsPacketView *p, uint8_t *v, size_t n) { (void)n; *v = p->payload[0]; return 1; }
+static unsigned refusals, warnings, pilot_reports, sdk_reject;
+static uint8_t reported_pilot;
+static char warning[128];
+static SedsResult board_recovery_refused(void) { refusals++; return SEDS_OK; }
+static SedsResult board_recovery_sync_command_cutoff(void) { return SEDS_OK; }
+static uint8_t board_recovery_command_is_stale(const SedsPacketView *p) { (void)p; return 0; }
+static bool board_recovery_manual_stop_source_allowed(void *r, const SedsPacketView *p) { (void)r; (void)p; return false; }
+static int telemetry_broadcast_abort(const char *s) { (void)s; return 0; }
+static SedsResult sim_probe_heartbeat_handler(const SedsPacketView *p, void *u) { (void)p; (void)u; return SEDS_OK; }
+static uint64_t telemetry_now_ms(void) { return now_ms; }
+unsigned long tx_time_get(void) { return (unsigned long)now_ms; }
+static uint32_t g_sim_valve_commands_received, g_sim_valve_open_seen, g_sim_groundstation_confirmation_received;
+static uint32_t g_heartbeat_handler_count, g_heartbeat_handler_error_count;
+static uint32_t g_sim_valve_commands_executed, g_sim_last_valve_command, g_sim_pilot_valve_state;
+static uint64_t g_sim_last_valve_command_ms;
+static int32_t g_sim_pilot_solenoid_result;
+static uint8_t g_pilot_valve_state;
+static int solenoidOn(int *p) { (void)p; pilot_port.ODR = 1; return 0; }
+static SedsResult publish_umbilical_status(uint8_t id, uint8_t on) {
+    assert(!g_thread_comm_state_mutex.locked);
+    if (id == CMD_PILOT_OPEN) { pilot_reports++; reported_pilot = on; }
+    return SEDS_OK;
+}
+static SedsResult log_telemetry_string_asynchronous(uint32_t ty, const char *text) {
+    assert(ty == SEDS_DT_WARNING && !g_thread_comm_state_mutex.locked && strlen(text) < sizeof warning);
+    if (sdk_reject) return SEDS_IO;
+    warnings++; strcpy(warning, text); return SEDS_OK;
+}
+static uint64_t telemetry_stamp_network_ms(uint64_t k) { return k; }
+static void telemetry_publish_flight_state_at(uint8_t s, uint64_t t) { (void)s; (void)t; }
+static void telemetry_send_actuator_command_at(uint8_t c, uint64_t t) { (void)c; (void)t; }
+static uint8_t overpressure_refused(thread_comm_msg_t c) { (void)c; return 0; } /* tests/test_overpressure.py */
+static void vent_operator_command(void) {}
+static void main_thread_force_outputs_safe_off(void) { abort(); }
+static thread_comm_launch_owner_t g_launch_owner;
+static uint8_t g_launch_sequence_actuator_started, g_launch_sequence_pilot_opened, g_launch_sequence_completed;
+static uint32_t g_launch_manual_epoch, g_launch_sequence_start_count, g_launch_sequence_service_count;
+static uint32_t g_launch_sequence_pilot_attempt_count, g_launch_sequence_finish_count;
+static ULONG g_launch_sequence_last_elapsed_ticks, g_launch_sequence_start_ticks;
+static ULONG g_launch_sequence_pilot_open_ticks, g_launch_sequence_last_pilot_status_ticks;
+#define OVERPRESSURE_RETRY_TICKS 50U
+"""
+
+MAIN = r"""
+#define T UINT64_C(1794183589988)
+#define EPOCH 3U
+static uint16_t epoch = EPOCH;
+static void safety(void) { safety_check_heartbeat(); safety_check_continuity(); }
+static void control(void) { /* One control pass. */
+    thread_comm_msg_t m; uint32_t e;
+    service_pilot_refusal(); service_launch_sequence_request();
+    while (thread_comm_receive_owned(&m, &e) == TX_SUCCESS) handle_command(m, e);
+    service_launch_sequence();
+}
+static void until(uint64_t ms) { while (now_ms < ms) { now_ms += 10; safety(); control(); } }
+static void heard(uint64_t ms, uint64_t stamp) {
+    until(ms);
+    const SedsPacketView p = {.ty = SEDS_DT_HEARTBEAT, .sender = "GS", .sender_len = 2, .timestamp = stamp, .time_epoch = epoch};
+    assert(Heartbeat_handler(&p, 0) == SEDS_OK);
+}
+/* Every command is acknowledged, so SEDSnet does not retry a refused one. */
+static void command(uint8_t cmd, uint64_t stamp) {
+    const SedsPacketView p = {.ty = SEDS_DT_VALVE_COMMAND, .sender = "GS", .sender_len = 2,
+                              .payload = &cmd, .payload_len = 1, .timestamp = stamp, .time_epoch = epoch};
+    assert(Valve_Command_handler(&p, 0) == SEDS_OK); control();
+}
+static void refused(uint64_t stamp) {
+    const unsigned r = refusals; const uint32_t odr = pilot_port.ODR;
+    command(CMD_PILOT_OPEN, stamp); assert(refusals == r + 1 && pilot_port.ODR == odr);
+}
+static void opens(uint8_t cmd, uint64_t stamp) {
+    const unsigned r = refusals;
+    pilot_port.ODR = 0; command(cmd, stamp); assert(refusals == r && pilot_port.ODR == 1);
+}
+static void closes(uint64_t stamp) { command(CMD_PILOT_CLOSE, stamp); assert(pilot_port.ODR == 0); }
+/* Everything but a manual Pilot open, with a stamp from before the loss. */
+static void others_pass(uint64_t old) {
+    const unsigned r = refusals;
+    pilot_port.ODR = 1; closes(old);
+    command(CMD_NORMALLY_OPEN_CLOSE, old); command(CMD_DUMP_CLOSE, old); assert(outputs() == 0U);
+    command(CMD_NORMALLY_OPEN_OPEN, old); assert(outputs() == 2U); command(CMD_DUMP_OPEN, old); assert(outputs() == 6U);
+    command(CMD_NORMALLY_OPEN_CLOSE | 0x80U, old); command(CMD_DUMP_CLOSE | 0x80U, old); assert(outputs() == 0U);
+    opens(CMD_PILOT_OPEN | 0x80U, old); /* Cold flow, the station's overpressure opening. */
+    command(CMD_PILOT_CLOSE | 0x80U, old); assert(outputs() == 0U && refusals == r);
+}
+int main(int argc, char **argv) {
+    assert(argc == 3);
+#define CASE(name) (!strcmp(argv[1], name))
+    const uint8_t state = (uint8_t)atoi(argv[2]);
+    TX_BYTE_POOL pool = {0};
+    assert(thread_comm_init(&pool) == 0);
+    (void)read_outputs; (void)prepare; (void)beat; (void)run_to; (void)tick; (void)relief; (void)pilot;
+    board_recovery_bind_owner(recovery_read_outputs, recovery_prepare_outputs, finish);
+    boot_outputs(); pilot_port.ODR = 0;
+    assert(thread_comm_set_flight_state(state) == 0);
+    if (CASE("boot")) { /* First seconds after a reset, the station already sending. */
+        until(30); refused(T - 3000); others_pass(T - 3000);
+        heard(100, T + 100); refused(T + 99); refused(T + 101);
+        heard(600, T + 600); refused(T + 601);
+        heard(1100, T + 1100); refused(T + 1100); opens(CMD_PILOT_OPEN, T + 1101);
+        until(1200); assert(warnings >= 1 && !aborted()); return 0;
+    }
+    if (CASE("boot_launch")) { /* Launch has its own admission. */
+        until(30); station_ms = T + 30; command(CMD_SEQUENCE, T + 20);
+        assert(board_launch_latch_is_set() && !refusals);
+        until(10010); assert(!pilot_port.ODR); until(10030); assert(pilot_port.ODR); return 0;
+    }
+    if (CASE("boot_overpressure")) {
+        static const uint8_t open = CMD_PILOT_OPEN;
+        assert(g_link_hold && thread_comm_overpressure_effect(THREAD_COMM_OVERPRESSURE_REFUSE_ABORT, apply_manual_valve_locked, (void *)&open));
+        assert(pilot_port.ODR); return 0;
+    }
+    heard(100, T + 100); heard(600, T + 600); heard(1100, T + 1100);
+    no_servo_close(); dump_servo_close();
+    if (CASE("healthy")) { /* A test by hand, for a minute, also with a heartbeat lost now and then. */
+        for (uint64_t t = 1600; t < 60000; t += 500) {
+            if (t % 5000 != 1600) heard(t, T + t); else until(t);
+            opens(CMD_PILOT_OPEN, T + t + 1); closes(T + t + 2);
+        }
+        assert(!refusals && !warnings); return 0;
+    }
+    if (CASE("short_gap")) { /* Less than 1.5 s is no loss. */
+        until(2590); opens(CMD_PILOT_OPEN, T + 1200); heard(2590, T + 2590); opens(CMD_PILOT_OPEN, T + 1200); return 0;
+    }
+    if (CASE("at_the_limit")) { until(2600); refused(T + 1200); return 0; }
+    if (CASE("launch") || CASE("launch_retry")) { /* Accepted, then the link is gone for 5 s. */
+        station_ms = T + 1200; until(1200); command(CMD_SEQUENCE, T + 1200);
+        assert(board_launch_latch_is_set());
+        until(6200); assert(g_link_hold);
+        if (CASE("launch_retry")) { station_ms = T + 6200; command(CMD_SEQUENCE, T + 1200); }
+        heard(6200, T + 6200);
+        refused(T + 1150); /* A manual open from before the loss does not open it early. */
+        heard(6700, T + 6700); heard(7200, T + 7200);
+        until(11190); assert(!pilot_port.ODR); until(11200); assert(pilot_port.ODR);
+        until(12690); assert(pilot_port.ODR); until(12700); assert(!pilot_port.ODR);
+        assert(g_launch_sequence_start_count == 1 && g_launch_sequence_completed && !aborted()); return 0;
+    }
+    if (CASE("launch_lost")) { /* The link is lost again from before until after the opening. */
+        station_ms = T + 1200; until(1200); command(CMD_SEQUENCE, T + 1200);
+        until(11200); assert(g_link_hold && pilot_port.ODR && !aborted()); return 0;
+    }
+    if (CASE("late_launch")) { /* Pressed before the loss, arrives after it: as before this rule. */
+        until(5000); station_ms = T + 5000; command(CMD_SEQUENCE, T + 1200);
+        assert(board_launch_latch_is_set() && !refusals);
+        until(11190); assert(!pilot_port.ODR); until(11200); assert(pilot_port.ODR); return 0;
+    }
+    if (CASE("overpressure")) {
+        static const uint8_t open = CMD_PILOT_OPEN;
+        until(5000); assert(g_link_hold);
+        assert(thread_comm_overpressure_effect(THREAD_COMM_OVERPRESSURE_REFUSE_ABORT, apply_manual_valve_locked, (void *)&open));
+        assert(pilot_port.ODR); return 0;
+    }
+    if (CASE("stays_open")) { /* Pilot was open at the loss: nothing closes it, the reported state is the real one. */
+        opens(CMD_PILOT_OPEN, T + 1101); until(5000); assert(pilot_port.ODR);
+        const unsigned n = pilot_reports;
+        refused(T + 1200); until(5010); assert(pilot_reports == n + 1 && reported_pilot == 1); closes(T + 1201); return 0;
+    }
+    until(5000); /* Link lost. The station pressed open at T + 3000. */
+    assert(g_link_hold && !aborted());
+    if (CASE("others")) {
+        others_pass(T + 3000); heard(5000, T + 5000); others_pass(T + 3000);
+        heard(5500, T + 5500); heard(6000, T + 6000); others_pass(T + 3000);
+        command(CMD_ABORT, T + 3000); assert(aborted()); return 0;
+    }
+    if (CASE("abort_held")) { command(CMD_ABORT, T + 3000); assert(aborted()); return 0; }
+    if (CASE("late_open") || CASE("sdk_busy")) {
+        sdk_reject = CASE("sdk_busy");
+        refused(T + 3000); /* Before the first heartbeat. */
+        heard(5000, T + 5000); refused(T + 3000); heard(5500, T + 5500); refused(T + 3000);
+        heard(6000, T + 6000);
+        /* Retries keep the first stamp, as long as they come. */
+        for (uint64_t t = 6100; t < 16000; t += 400) { refused(T + 3000); heard(t, T + t); }
+        if (sdk_reject) { assert(!warnings); sdk_reject = 0; until(now_ms + 60); }
+        assert(warnings == 1 && pilot_reports == 1 && reported_pilot == 0);
+        assert(!strcmp(warning, "Valve Board refused Pilot open: sent before or during a connection loss. Press open again."));
+        opens(CMD_PILOT_OPEN, T + 16000); assert(warnings == 1);
+        refused(T + 3100); until(now_ms + 60); assert(warnings == 2); return 0; /* Another press, its own report. */
+    }
+    if (CASE("recovered")) { /* Abort, then a reset by the operator: pressed before it stays refused. */
+        BoardRecoverySnapshot s;
+        until(11100); assert(aborted());
+        const unsigned w = warnings; command(CMD_PILOT_OPEN, T + 11000); until(now_ms + 60);
+        assert(!pilot_port.ODR && warnings == w); /* Refused for the Abort, not for the link. */
+        assert(board_recovery_snapshot(&s) == 0 && board_recovery_begin_prepare(state > 1 ? 1 : state, s.abort_epoch) == 0);
+        no_servo_open(); dump_servo_open(); pilot_port.ODR = 0;
+        (void)board_recovery_apply_safe(state > 1 ? 1 : state, s.abort_epoch, &s); board_recovery_execute_owned();
+        assert(!aborted()); now_ms = 20000;
+        refused(T + 11000); heard(20000, T + 20000); heard(20500, T + 20500); heard(21000, T + 21000);
+        refused(T + 11000); opens(CMD_PILOT_OPEN, T + 21001); return 0;
+    }
+    if (CASE("queued_heartbeat")) { /* An old heartbeat comes out of a queue first. */
+        heard(5000, T + 2000); refused(T + 3000); heard(5100, T + 5100); heard(5600, T + 5600); heard(6100, T + 6100);
+        refused(T + 3000); opens(CMD_PILOT_OPEN, T + 6101); return 0;
+    }
+    if (CASE("second_loss")) { /* The link drops again while it settles. */
+        heard(5000, T + 5000); until(7000); heard(7000, T + 7000); refused(T + 6000); heard(7500, T + 7500); refused(T + 7501);
+        heard(8000, T + 8000); refused(T + 7900); opens(CMD_PILOT_OPEN, T + 8001); return 0;
+    }
+    /* Clock changes over the loss: stamps restart, jump ahead, or a new network time epoch. */
+    const uint64_t S = CASE("clock_back") ? 500 : CASE("clock_forward") ? T * 10 : CASE("no_clock") ? 0 : CASE("epoch") ? 1000 : T;
+    if (CASE("epoch")) epoch++;
+    heard(5000, S ? S + 5000 : 0); heard(5500, S ? S + 5500 : 0); refused(S ? S + 5501 : 0); heard(6000, S ? S + 6000 : 0);
+    if (CASE("later_back")) { /* Set back without a new epoch: open again after two heartbeats. */
+        heard(6500, 1000); refused(1001); heard(7000, 1500); opens(CMD_PILOT_OPEN, 1501);
+    } else if (CASE("later_epoch")) { /* Set back with a new epoch: no pause at all. */
+        epoch++; opens(CMD_PILOT_OPEN, 1000); epoch--; refused(T + 3000);
+    } else if (CASE("later_forward")) {
+        opens(CMD_PILOT_OPEN, T * 10); heard(6500, T * 10 + 500); opens(CMD_PILOT_OPEN, T * 10 + 501); refused(T + 3000);
+    } else if (CASE("late_heartbeat")) { /* Single old ones between new ones do not lower the cutoff. */
+        for (uint64_t t = 6500; t < 9000; t += 500) { heard(t, T + 2000); refused(T + 3000); heard(t + 10, T + t); }
+        opens(CMD_PILOT_OPEN, T + 9000);
+    } else {
+        assert(CASE("clock_back") || CASE("clock_forward") || CASE("no_clock") || CASE("epoch"));
+        if (CASE("epoch")) { epoch--; refused(T + 3000); epoch++; }
+        opens(CMD_PILOT_OPEN, S ? S + 6001 : 0);
+    }
+    return 0;
+}
+"""
+
+
+class PilotRefusalTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        telemetry = (ROOT / 'Core/Src/telemetry.c').read_text()
+        main = (ROOT / 'Core/Src/main_thread.c').read_text()
+        defines = [line for line in main.splitlines() if line.startswith('#define LAUNCH_SEQUENCE_PILOT_OPEN_D')]
+        assert len(defines) == 2
+        parts = [STUBS, *defines, '#define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS 100U',
+                 next(line for line in main.splitlines() if line.endswith('LaunchStart;'))]
+        parts += [function(telemetry, n) for n in (
+            'launch_monotonic_tick', 'admit_timed_launch', 'network_admission_result',
+            'Valve_Command_handler', 'Heartbeat_handler')]
+        parts += ['static void apply_automatic_valve(uint8_t command);']
+        parts += [function(main, n) for n in (
+            'ms_to_ticks', 'start_launch_sequence_locked', 'start_launch_sequence', 'service_launch_sequence_request',
+            'service_launch_sequence_locked', 'service_launch_sequence', 'apply_automatic_valve',
+            'apply_manual_valve_locked', 'service_pilot_refusal', 'handle_command')]
+        prefix = test_link_loss.HARNESS.split('int main(')[0]
+        test_link_loss.build(cls, prefix + MAIN, '\n' + '\n'.join(parts))
+
+    def each(self, *scenarios, states=(0, 1, 2, 6)):
+        for scenario in scenarios:
+            for state in states:
+                with self.subTest(scenario=scenario, state=state):
+                    subprocess.run([str(self.exe), scenario, str(state)], check=True)
+
+    def test_an_open_from_before_or_during_a_loss_is_refused_and_reported_once(self):
+        self.each('late_open', 'sdk_busy', 'at_the_limit', 'stays_open', 'queued_heartbeat', 'second_loss')
+
+    def test_a_manual_open_on_a_healthy_link_passes(self):
+        self.each('healthy', 'short_gap')
+
+    def test_closes_vent_dump_abort_and_automatic_commands_pass(self):
+        self.each('others', 'abort_held')
+
+    def test_launch_opens_pilot_through_a_loss(self):
+        self.each('launch', 'launch_retry', 'launch_lost', 'late_launch', 'boot_launch', states=(2, 6))
+
+    def test_the_overpressure_opening_passes(self):
+        self.each('overpressure', 'boot_overpressure')
+
+    def test_after_a_reset_and_after_an_abort(self):
+        self.each('boot', 'recovered')
+
+    def test_clock_changes_do_not_lock_the_operator_out(self):
+        self.each('clock_back', 'clock_forward', 'no_clock', 'epoch',
+                  'later_back', 'later_epoch', 'later_forward', 'late_heartbeat')
+
+    def test_the_control_loop_reports_before_its_abort_branch(self):
+        entry = function((ROOT / 'Core/Src/main_thread.c').read_text(), 'main_thread_entry')
+        loop = entry[entry.index('for (;;)'):]
+        self.assertLess(loop.index('service_pilot_refusal();'), loop.index('if (thread_comm_get_abort() != 0U)'))
+
+
+if __name__ == '__main__':
+    unittest.main()

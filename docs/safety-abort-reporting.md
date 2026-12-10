@@ -21,6 +21,23 @@ within 10 s aborts nothing.
 - Never once Launch is accepted, also when the 10 s were already running; the
   post-Launch auto-vent has its own rule.
 
+A manual Pilot open sent before or during a loss of the link (no heartbeat for
+1.5 s) is refused when it arrives late, so Pilot does not open by itself when the
+link returns. The refusal holds from boot and from a loss until heartbeats have
+arrived for 1 s. Then only an open stamped after the newest of those heartbeats
+passes: press it again.
+
+- Refused: only the operator's Pilot open. Every close, Vent, Dump, Abort,
+  Launch and its Pilot opening, opens tagged automatic (cold flow, the station's
+  overpressure opening) and the board's own overpressure opening pass. Pilot is
+  not closed by the loss itself.
+- The refusal is final: SEDSnet gets its acknowledgement. The board publishes the
+  actual Pilot state and, once per press, the `WARNING` `Valve Board refused
+  Pilot open: sent before or during a connection loss. Press open again.`
+- Stamps are the station's, with the network time epoch. If its clock was set
+  back without a new epoch, an open passes again after two heartbeats. Without a
+  station clock (stamp 0) only the first second after the return is covered.
+
 A continuity break aborts at once (4 samples, 30-40 ms) from Idle to Launch.
 
 The first local safety cause is retained in `g_safety_first_abort`.

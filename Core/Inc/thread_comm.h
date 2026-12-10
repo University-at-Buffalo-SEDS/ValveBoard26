@@ -212,6 +212,14 @@ uint8_t thread_comm_take_current_zero_request(void);
  * (docs/safety-abort-reporting.md). */
 uint8_t thread_comm_request_heartbeat_abort(void);
 uint8_t thread_comm_heartbeat_abort_allowed(void);
+/* A manual Pilot open sent before or during a loss of the station link is
+ * refused (docs/safety-abort-reporting.md). Same times as the Actuator Board. */
+#define THREAD_COMM_LINK_LOST_MS 1500ULL
+#define THREAD_COMM_LINK_SETTLE_MS 1000ULL
+void thread_comm_link_lost(uint64_t heartbeat_ms);
+void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp);
+/* 1 once per refused press; the control owner reports it. */
+uint8_t thread_comm_take_pilot_refusal(void);
 /* Exact typed automatic ordinary-valve commands only; no launch/abort/pyro. */
 #define THREAD_COMM_AUTOMATIC_TAG 0x80U
 UINT thread_comm_admit_automatic(thread_comm_msg_t msg);
