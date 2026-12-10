@@ -1179,8 +1179,22 @@ static SedsResult telemetry_send_actuator_command_locked(uint8_t cmd_id)
     return SEDS_ERR;
   }
 
-  return seds_router_log_typed_ex(g_router.r, SEDS_DT_ACTUATOR_COMMAND, &cmd_id, 1U,
-                                  sizeof(cmd_id), SEDS_EK_UNSIGNED, NULL, 1);
+  /* To the Actuator Board only. This Ordered type also goes to the station by
+   * default, and SEDSnet holds the next command back until every receiver has
+   * confirmed: with the station missing, only the first one would arrive. */
+  static const uint32_t actuator_board = SEDS_EP_ACTUATOR_BOARD;
+  SedsPacketView packet = {
+      .ty = SEDS_DT_ACTUATOR_COMMAND, .data_size = sizeof(cmd_id),
+      .sender = "VB", .sender_len = 2U,
+      .endpoints = &actuator_board, .num_endpoints = 1U,
+      .payload = &cmd_id, .payload_len = sizeof(cmd_id)};
+  if (seds_router_get_network_time_ms_with_epoch(g_router.r, &packet.timestamp, &packet.time_epoch) != SEDS_OK)
+  {
+    /* As the SDK stamps its own packets before it has the network's time. */
+    packet.timestamp = telemetry_now_ms();
+    packet.time_epoch = 0U;
+  }
+  return seds_router_transmit_message_queue(g_router.r, &packet);
 #endif
 }
 

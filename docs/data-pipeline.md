@@ -211,7 +211,7 @@ is deliberately not sampled.
 | Automatic abort | `ABORT` string (Unordered, 0) | Once per abort epoch, retried at most 1/s | `SEDS_AUTO_ABORT_V1:<reason>` | `telemetry_thread.c:50-89` |
 | Manual abort echo | `ABORT` | On a received `VALVE_COMMAND` 7 | `Valve board abort command` | `telemetry.c:274-279,333-340` |
 | Launch | `FLIGHT_STATE` (Ordered, 16) = LAUNCH and `ACTUATOR_COMMAND` 14 (Ordered, 200) | Once, when the Launch is accepted, stamped at the command's network time | – | `main_thread.c:203-222` |
-| Supply close / AB abort | `ACTUATOR_COMMAND` 12 \| 0x80, 13 \| 0x80, 16 \| 0x80 | On an overpressure relief trip (12 and 13 only, without 16, on an untrusted `[U]` reading). Retried every main-loop pass until accepted | – | `main_thread.c:317-333,378` |
+| Supply close / AB abort | `ACTUATOR_COMMAND` 12 \| 0x80, 13 \| 0x80, 16 \| 0x80 | On an overpressure relief trip (12 and 13 only, without 16, on an untrusted `[U]` reading). Retried every main-loop pass until accepted. Addressed to the Actuator Board only, so that a missing station cannot hold the later ones back (Ordered type) | – | `main_thread.c:317-333,378` |
 | Health | `BOARD_HEALTH` (Off, 0) | 5 s | uptime, watchdog flags, allocator counters, CAN RX drops, die temperature | `board_health.c:19-56` |
 
 The VB sends no `HEARTBEAT` in flight builds. `sim_probe_emit_heartbeat` is
