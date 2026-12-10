@@ -77,6 +77,11 @@ Messages repeat every 100 ms with fresh times.
 
 - Pilot opens only if the Actuator Board said "armed". Silence after that changes
   nothing; a stop or a restart it reports keeps Pilot closed.
+- Accepted limit after both boards confirm Launch. If the Valve Board loses its
+  link, the Actuator Board can receive the operator's ABORT while the Valve Board
+  receives neither the ABORT nor the Actuator Board's report. Pilot can then open
+  with the igniter off. The Pair5 host simulation recorded this in `abortcut 31`
+  and `mix 1355`. An ABORT press and receipt at each board are separate events.
 - "Armed" sets the launch latch, which switches the automatic Aborts and the
   overpressure relief off until a reset. Without it both stay on, also while the
   station is in flight state Launch.
