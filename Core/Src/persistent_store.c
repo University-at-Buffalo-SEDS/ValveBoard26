@@ -75,7 +75,9 @@ static launchcore_persist_status_t inspect(void)
     launchcore_storage_set_driver(&launchcore_board_storage_driver);
     if (launchcore_storage_init() != LAUNCHCORE_STORAGE_OK) return LAUNCHCORE_PERSIST_STORAGE_ERROR;
     launchcore_persist_strict_info_t info;
-    launchcore_persist_status_t status = launchcore_persist_probe_strict(&info);
+    /* Exclusive boot: first undo a write that a power loss cut off. Other damage stays rejected. */
+    launchcore_persist_status_t status = phase == 1U ?
+        launchcore_persist_repair_interrupted_strict(&info, NULL) : launchcore_persist_probe_strict(&info);
     if (status == LAUNCHCORE_PERSIST_OK &&
         info.health != LAUNCHCORE_PERSIST_HEALTH_HEALTHY &&
         info.health != LAUNCHCORE_PERSIST_HEALTH_VIRGIN) {

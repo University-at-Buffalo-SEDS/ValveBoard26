@@ -20,7 +20,7 @@ class UsbIrqProfiles(unittest.TestCase):
             subprocess.run([
                 "cc", "-std=c11", "-O1", "-g", "-Wall", "-Wextra", "-Werror",
                 "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
-                f"-DFIRMWARE_USB_DEBUG_ENABLED={enabled}", "-I" + str(FIXTURE),
+                f"-DFIRMWARE_USB_DEBUG_ENABLED={enabled}", "-I" + str(FIXTURE), "-idirafter", str(ROOT / "Core/Inc"),
                 str(ROOT / "Core/Src/stm32g4xx_it.c"), str(FIXTURE / "control.c"),
                 "-o", str(executable),
             ], check=True, timeout=30)

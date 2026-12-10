@@ -35,6 +35,23 @@ reset/soak qualification.
 Valve and actuator outputs initialize to their normal safe boot state; queued
 commands and active output sequences are not replayed by this watchdog.
 
+It starts before the first access to the persistent store.
+
+## Power loss during a store write
+
+At start the board undoes a store write that a power loss cut off
+(`launchcore_persist_repair_interrupted_strict`). Every older value stays; the
+value being written is the old or the new one. Other damage is still rejected.
+
+A half-written flash word can fail the flash ECC check when it is read, which
+raises NMI. In a store read the handler clears that fault and the word counts
+as damaged. Any other NMI ends in a reset. The host tests cover the repair and
+the handler's logic, not the real ECC fault.
+
+- [ ] Bench, no gas, no igniter: remove all power (also USB and the debug
+  probe) within the first second after power-up, 100 times at varied moments.
+  After each, the board must come up, answer on CAN and accept a valve command.
+
 ## Abort latch and recovery
 
 A GSE abort is retained in the MCU backup domain (TAMP registers 30 and 31,

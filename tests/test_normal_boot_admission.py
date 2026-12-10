@@ -25,7 +25,10 @@ int main(int argc,char**argv){
  launchcore_storage_set_driver(&launchcore_board_storage_driver);
  if(!strcmp(scenario,"legacy"))seed_control("seed_absent");
  if(!strcmp(scenario,"deleted"))seed_control("seed_deletedgen");
- if(!strcmp(scenario,"corrupt"))seed_control("seed_corrupt");
+ /* One byte of an otherwise erased store: the first write ever was cut off. */
+ if(!strcmp(scenario,"interrupted"))seed_control("seed_corrupt");
+ /* Damage inside the first stored record, with more records behind it. */
+ if(!strcmp(scenario,"corrupt")){seed_control("seed_healthy");image.nvm[24U+8U]^=1U;}
  if(!strcmp(scenario,"deletedfloor"))seed_control("seed_deletedfloor");
  if(!strcmp(scenario,"badmarker"))seed_control("seed_badmarker");
  if(!strcmp(scenario,"healthy"))seed_control("seed_healthy");
@@ -83,6 +86,7 @@ class NormalBootAdmission(unittest.TestCase):
  def test_virgin_boot_accepts_commands_then_abort_requires_explicit_recovery(self):self.case('virgin')
  def test_healthy_legacy_absent_metadata_initializes_without_commissioning(self):self.case('legacy')
  def test_healthy_existing_bookkeeping_preserves_normal_command_processing(self):self.case('healthy')
+ def test_an_interrupted_first_write_starts_like_a_new_store(self):self.case('interrupted')
  def test_actual_abort_on_boot_is_not_cleared_by_initialization(self):self.case('abort_boot')
  def test_corrupt_deleted_keys_and_invalid_marker_remain_faulted(self):
   for case in ['deleted','corrupt','deletedfloor','badmarker']:

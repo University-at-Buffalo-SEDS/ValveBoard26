@@ -9,4 +9,5 @@ void HAL_PCD_IRQHandler(PCD_HandleTypeDef *);
 void HAL_TIM_IRQHandler(TIM_HandleTypeDef *);
 void HAL_NVIC_DisableIRQ(int);
 void HAL_NVIC_ClearPendingIRQ(int);
+void NVIC_SystemReset(void);
 enum { USB_LP_IRQn = 20 };

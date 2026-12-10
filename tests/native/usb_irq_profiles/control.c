@@ -1,10 +1,15 @@
 #include "main.h"
 #include <stdlib.h>
+#include <stdbool.h>
 #include <stdio.h>
 DMA_HandleTypeDef hdma_adc3;
 FDCAN_HandleTypeDef hfdcan2;
 PCD_HandleTypeDef hpcd_USB_FS;
 TIM_HandleTypeDef htim6;
+/* NMI is not raised here (tests/test_store_power_loss.py). */
+volatile uint32_t g_watchdog_started;
+bool storage_ecc_fault(void) { return false; }
+void NVIC_SystemReset(void) { exit(49); }
 static unsigned calls[4], disable_count, clear_count, order;
 void HAL_DMA_IRQHandler(DMA_HandleTypeDef *p) { if (p != &hdma_adc3) exit(40); calls[0]++; }
 void HAL_FDCAN_IRQHandler(FDCAN_HandleTypeDef *p) { if (p != &hfdcan2) exit(41); calls[1]++; }

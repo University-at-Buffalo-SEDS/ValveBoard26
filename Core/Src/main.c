@@ -170,6 +170,8 @@ int main(void)
   /* USER CODE END 2 */
 
   board_abort_latch_init();
+  /* Before the first store access, so that nothing in it can hang the board. */
+  board_watchdog_start();
   (void)persistent_store_boot_begin();
   /* Establish recovery identity before cached state restore and control tasks. */
   (void)board_recovery_boot_generation();
@@ -189,7 +191,6 @@ int main(void)
 #endif
   board_bootstrap_storage_probe_boot();
   flight_state_cache_restore();
-  board_watchdog_start();
   MX_ThreadX_Init();
 
   /* We should never get here as control is now taken by the scheduler */

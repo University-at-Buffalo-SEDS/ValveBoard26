@@ -19,7 +19,7 @@ HAL = r'''
 #include <string.h>
 typedef enum { HAL_OK = 0, HAL_ERROR = 1 } HAL_StatusTypeDef;
 typedef struct { uint32_t TypeErase, Banks, Page, NbPages; } FLASH_EraseInitTypeDef;
-typedef struct { uint32_t SR, CR; } FLASH_TypeDef;
+typedef struct { uint32_t SR, CR, ECCR; } FLASH_TypeDef;
 extern FLASH_TypeDef fake_flash;
 #define FLASH (&fake_flash)
 #define FLASH_BASE 0x08000000UL
@@ -33,6 +33,11 @@ extern FLASH_TypeDef fake_flash;
 #define FLASH_FLAG_SR_ERRORS (0xC3FAUL)
 #define __HAL_FLASH_CLEAR_FLAG(f) (FLASH->SR &= ~(uint32_t)(f))
 #define __HAL_FLASH_INSTRUCTION_CACHE_RESET() ((void)0)
+#define __HAL_FLASH_DATA_CACHE_DISABLE() ((void)0)
+#define __HAL_FLASH_DATA_CACHE_ENABLE() ((void)0)
+#define __DSB() ((void)0)
+#define __ISB() ((void)0)
+#define FLASH_ECCR_ECCD 0x80000000u
 /* As stm32g4xx_hal_flash.c: FLASH_WaitForLastOperation() fails, and clears,
  * on any error bit that is set when an operation starts. */
 static inline HAL_StatusTypeDef wait_last(void)

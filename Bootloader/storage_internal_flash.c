@@ -135,6 +135,18 @@ static launchcore_storage_status_t storage_write(uint32_t addr, const void *data
     return status;
 }
 
+/* A power loss during a write can leave a 64-bit word that fails the flash ECC
+ * check. Reading it raises NMI, whose handler asks here. In a store read the
+ * word then reads as zero, so it counts as damaged, never as erased. */
+static volatile bool store_read, store_ecc;
+bool storage_ecc_fault(void)
+{
+    if (!store_read || (FLASH->ECCR & FLASH_ECCR_ECCD) == 0u) return false;
+    FLASH->ECCR |= FLASH_ECCR_ECCD; /* write 1 to clear */
+    store_ecc = true;
+    return true;
+}
+
 static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint32_t len)
 {
     if (data == NULL ||
@@ -143,7 +155,26 @@ static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint3
     {
         return LAUNCHCORE_STORAGE_ERR_RANGE;
     }
-    memcpy(data, (const void *)(uintptr_t)addr, len);
+    if (!range_within(addr, len, layout.persistent_data_base, layout.persistent_data_size))
+    {
+        memcpy(data, (const void *)(uintptr_t)addr, len);
+        return LAUNCHCORE_STORAGE_OK;
+    }
+    /* One flash word at a time and uncached, so a fault belongs to this word. */
+    __HAL_FLASH_DATA_CACHE_DISABLE();
+    for (uint32_t done = 0u, take; done < len; done += take)
+    {
+        take = 8u - ((addr + done) & 7u);
+        if (take > len - done) take = len - done;
+        store_ecc = false;
+        store_read = true;
+        memcpy((uint8_t *)data + done, (const void *)(uintptr_t)(addr + done), take);
+        __DSB();
+        __ISB();
+        store_read = false;
+        if (store_ecc) memset((uint8_t *)data + done, 0, take);
+    }
+    __HAL_FLASH_DATA_CACHE_ENABLE();
     return LAUNCHCORE_STORAGE_OK;
 }
 
