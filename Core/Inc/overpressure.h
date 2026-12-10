@@ -173,13 +173,15 @@ uint8_t overpressure_owns_valves(const overpressure_t *op);
 uint8_t overpressure_refuses_command(const overpressure_t *op, uint32_t command);
 char overpressure_report_code(const overpressure_t *op);
 /* Operator-readable WARNING text with a machine tag, for example
- * "Valve Board overpressure relief: 912 psi [R3]". The bracket holds the
+ * "Valve Board overpressure relief, limit 850 psi: 912 psi [R3]". The bracket holds the
  * stage code (R relief, P main valve open, A Abort, L launch alarm,
  * C acknowledged, F invalid sensor, S stale sensor, I implausible sensor,
  * U untrusted reading at or above relief, not acted on) and the trip number.
- * GroundStation parses only the tag and the value. Returns the length. */
+ * GroundStation parses the tag and takes the last whole number before it as
+ * the value. sent: the Actuator Board commands of this trip are on their way.
+ * Returns the length. */
 uint32_t overpressure_format_report(char *out, uint32_t size, char code,
-                                    uint32_t value, uint32_t trip);
-#define OVERPRESSURE_REPORT_MAX 96U
+                                    uint32_t value, uint32_t trip, uint8_t sent);
+#define OVERPRESSURE_REPORT_MAX 160U
 
 #endif

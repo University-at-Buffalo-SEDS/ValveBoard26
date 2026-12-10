@@ -394,19 +394,19 @@ static void overpressure_publish(void){
     char text[OVERPRESSURE_REPORT_MAX];
     if(g_overpressure_pending&2U){
         static const char fault_codes[]="FFSI";
-        (void)overpressure_format_report(text,sizeof text,fault_codes[g_overpressure.fault&3U],g_overpressure.fault_raw,g_overpressure.trips);
+        (void)overpressure_format_report(text,sizeof text,fault_codes[g_overpressure.fault&3U],g_overpressure.fault_raw,g_overpressure.trips,0U);
         if(g_overpressure.fault==OVERPRESSURE_FAULT_NONE||log_telemetry_string_asynchronous(SEDS_DT_WARNING,text)==SEDS_OK)
             g_overpressure_pending&=(uint8_t)~2U;
     }
     if(g_overpressure_pending&1U){
         const float peak=g_overpressure.peak_psi;
         (void)overpressure_format_report(text,sizeof text,overpressure_report_code(&g_overpressure),
-            peak>0.0f?(uint32_t)(peak+0.5f):0U,g_overpressure.trips);
+            peak>0.0f?(uint32_t)(peak+0.5f):0U,g_overpressure.trips,(g_overpressure_pending&28U)==0U);
         if(log_telemetry_string_asynchronous(SEDS_DT_WARNING,text)==SEDS_OK)g_overpressure_pending&=(uint8_t)~1U;
     }
     if(g_overpressure_pending&32U){
         const float psi=g_overpressure.untrusted_psi;
-        (void)overpressure_format_report(text,sizeof text,'U',psi>0.0f?(uint32_t)(psi+0.5f):0U,g_overpressure.trips);
+        (void)overpressure_format_report(text,sizeof text,'U',psi>0.0f?(uint32_t)(psi+0.5f):0U,g_overpressure.trips,0U);
         if(log_telemetry_string_asynchronous(SEDS_DT_WARNING,text)==SEDS_OK)g_overpressure_pending&=(uint8_t)~32U;
     }
 #endif

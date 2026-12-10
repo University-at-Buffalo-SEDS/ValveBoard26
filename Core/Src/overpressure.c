@@ -292,13 +292,14 @@ static uint32_t put_text(char *out, uint32_t at, uint32_t size, const char *text
 }
 
 uint32_t overpressure_format_report(char *out, uint32_t size, char code,
-                                    uint32_t value, uint32_t trip)
+                                    uint32_t value, uint32_t trip, uint8_t sent)
 {
+    const uint8_t relief = code == 'R' || code == 'P' || code == 'A';
     const char *word;
     switch (code) {
-    case 'R': word = "relief: "; break;
-    case 'P': word = "relief, main valve open: "; break;
-    case 'A': word = "relief, main valve closed, Abort: "; break;
+    case 'R': word = "relief, limit "; break;
+    case 'P': word = "relief, main valve open, limit "; break;
+    case 'A': word = "relief, main valve closed, Abort, limit "; break;
     case 'L': word = "during launch, no valve action: "; break;
     case 'C': word = "acknowledged: "; break;
     case 'F': word = "sensor invalid, raw ADC "; break;
@@ -310,8 +311,13 @@ uint32_t overpressure_format_report(char *out, uint32_t size, char code,
     if (!out || size == 0U) return 0U;
     uint32_t at = put_text(out, 0U, size, "Valve Board overpressure ");
     at = put_text(out, at, size, word);
+    if (relief) {
+        at = put_u32(out, at, size, (uint32_t)(code == 'R' ? OVERPRESSURE_RELIEF_PSI : OVERPRESSURE_ABORT_PSI));
+        at = put_text(out, at, size, " psi: ");
+    }
     if (code != 'S') at = put_u32(out, at, size, value);
     if (code != 'S' && code != 'F') at = put_text(out, at, size, " psi");
+    if (relief && sent) at = put_text(out, at, size, ", supply closes and abort sent to Actuator Board");
     at = put_text(out, at, size, " [");
     if (at + 1U < size) out[at++] = code;
     at = put_u32(out, at, size, trip);

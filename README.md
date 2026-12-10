@@ -152,8 +152,9 @@ GroundStation rules with fixed thresholds (`Core/Inc/overpressure.h`):
   Acknowledging moves no valve and also works while Abort is latched.
 
 Reports are `WARNING` text, re-sent every second while latched, for example
-`Valve Board overpressure relief: 912 psi [R3]` (stage code and trip number
-in brackets). GroundStation overpressure settings change only its own layer.
+`Valve Board overpressure relief, limit 850 psi: 912 psi, supply closes and abort sent to Actuator Board [R3]`
+(stage code and trip number in brackets). The closes and the abort themselves go
+to the Actuator Board only, so a missing station cannot hold them back. GroundStation overpressure settings change only its own layer.
 
 ## Hardware notes
 

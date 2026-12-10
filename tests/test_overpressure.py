@@ -495,21 +495,24 @@ static void command_filter(void){
   assert(!overpressure_refuses_command(&op,CMD_DUMP_OPEN|t)&&!overpressure_refuses_command(&op,CMD_NORMALLY_OPEN_OPEN|t));
   assert(!overpressure_refuses_command(&op,CMD_PILOT_CLOSE|t)&&!overpressure_refuses_command(&op,CMD_ABORT|t));}
  char text[OVERPRESSURE_REPORT_MAX];
- assert(overpressure_format_report(text,sizeof text,overpressure_report_code(&op),912U,3U)==strlen("Valve Board overpressure relief: 912 psi [R3]"));
- assert(!strcmp(text,"Valve Board overpressure relief: 912 psi [R3]"));
- overpressure_format_report(text,sizeof text,'A',4294967295U,65535U);
- assert(!strcmp(text,"Valve Board overpressure relief, main valve closed, Abort: 4294967295 psi [A65535]"));
- overpressure_format_report(text,sizeof text,'F',4095U,0U);assert(!strcmp(text,"Valve Board overpressure sensor invalid, raw ADC 4095 [F0]"));
- overpressure_format_report(text,sizeof text,'S',7U,2U);assert(!strcmp(text,"Valve Board overpressure sensor stale [S2]"));
- overpressure_format_report(text,sizeof text,'I',1038U,0U);assert(!strcmp(text,"Valve Board overpressure sensor implausible or disconnected: 1038 psi [I0]"));
- assert(overpressure_format_report(text,sizeof text,'I',4294967295U,65535U)<OVERPRESSURE_REPORT_MAX-1U);
- overpressure_format_report(text,sizeof text,'L',990U,1U);assert(!strcmp(text,"Valve Board overpressure during launch, no valve action: 990 psi [L1]"));
- overpressure_format_report(text,sizeof text,'P',955U,4U);assert(!strcmp(text,"Valve Board overpressure relief, main valve open: 955 psi [P4]"));
- overpressure_format_report(text,sizeof text,'C',870U,1U);assert(!strcmp(text,"Valve Board overpressure acknowledged: 870 psi [C1]"));
- overpressure_format_report(text,sizeof text,'U',1038U,0U);assert(!strcmp(text,"Valve Board overpressure reading untrusted, not acted on: 1038 psi [U0]"));
- assert(overpressure_format_report(text,sizeof text,'U',4294967295U,65535U)<OVERPRESSURE_REPORT_MAX-1U);
- char tiny[8];overpressure_format_report(tiny,sizeof tiny,'R',123456U,1U);assert(strlen(tiny)==7);
- assert(overpressure_format_report(0,8,'R',1,1)==0&&overpressure_format_report(tiny,0,'R',1,1)==0);
+ assert(overpressure_format_report(text,sizeof text,overpressure_report_code(&op),912U,3U,0U)==strlen("Valve Board overpressure relief, limit 850 psi: 912 psi [R3]"));
+ assert(!strcmp(text,"Valve Board overpressure relief, limit 850 psi: 912 psi [R3]"));
+ overpressure_format_report(text,sizeof text,'R',912U,3U,1U);
+ assert(!strcmp(text,"Valve Board overpressure relief, limit 850 psi: 912 psi, supply closes and abort sent to Actuator Board [R3]"));
+ assert(overpressure_format_report(text,sizeof text,'A',4294967295U,65535U,1U)<OVERPRESSURE_REPORT_MAX-1U);
+ assert(!strcmp(text,"Valve Board overpressure relief, main valve closed, Abort, limit 950 psi: 4294967295 psi, supply closes and abort sent to Actuator Board [A65535]"));
+ overpressure_format_report(text,sizeof text,'C',870U,1U,1U);assert(!strcmp(text,"Valve Board overpressure acknowledged: 870 psi [C1]"));
+ overpressure_format_report(text,sizeof text,'F',4095U,0U,0U);assert(!strcmp(text,"Valve Board overpressure sensor invalid, raw ADC 4095 [F0]"));
+ overpressure_format_report(text,sizeof text,'S',7U,2U,0U);assert(!strcmp(text,"Valve Board overpressure sensor stale [S2]"));
+ overpressure_format_report(text,sizeof text,'I',1038U,0U,0U);assert(!strcmp(text,"Valve Board overpressure sensor implausible or disconnected: 1038 psi [I0]"));
+ assert(overpressure_format_report(text,sizeof text,'I',4294967295U,65535U,0U)<OVERPRESSURE_REPORT_MAX-1U);
+ overpressure_format_report(text,sizeof text,'L',990U,1U,0U);assert(!strcmp(text,"Valve Board overpressure during launch, no valve action: 990 psi [L1]"));
+ overpressure_format_report(text,sizeof text,'P',955U,4U,0U);assert(!strcmp(text,"Valve Board overpressure relief, main valve open, limit 950 psi: 955 psi [P4]"));
+ overpressure_format_report(text,sizeof text,'C',870U,1U,0U);assert(!strcmp(text,"Valve Board overpressure acknowledged: 870 psi [C1]"));
+ overpressure_format_report(text,sizeof text,'U',1038U,0U,0U);assert(!strcmp(text,"Valve Board overpressure reading untrusted, not acted on: 1038 psi [U0]"));
+ assert(overpressure_format_report(text,sizeof text,'U',4294967295U,65535U,0U)<OVERPRESSURE_REPORT_MAX-1U);
+ char tiny[8];overpressure_format_report(tiny,sizeof tiny,'R',123456U,1U,0U);assert(strlen(tiny)==7);
+ assert(overpressure_format_report(0,8,'R',1,1,0U)==0&&overpressure_format_report(tiny,0,'R',1,1,0U)==0);
 }
 
 int main(int argc,char**argv){
@@ -594,12 +597,12 @@ static uint8_t g_pilot_valve_state,g_sim_pilot_valve_state,g_nitrous_servo_open_
 static int32_t g_sim_pilot_solenoid_result;
 /* ---- network boundary ---- */
 static char reports[64][OVERPRESSURE_REPORT_MAX];static unsigned report_count;
-static uint8_t actuator[16];static unsigned actuator_count;static int sdk_reject;
+static uint8_t actuator[16];static unsigned actuator_count;static int sdk_reject,command_reject;
 static unsigned status_count;
 static SedsResult log_telemetry_string_asynchronous(SedsDataType t,const char*text){
  assert(t==SEDS_DT_WARNING&&!g_thread_comm_state_mutex.locked);if(sdk_reject)return SEDS_ERR;
  strcpy(reports[report_count++%64U],text);return SEDS_OK;}
-static SedsResult telemetry_send_actuator_command(uint8_t cmd){assert(!g_thread_comm_state_mutex.locked);if(sdk_reject)return SEDS_ERR;assert(actuator_count<16);actuator[actuator_count++]=cmd;return SEDS_OK;}
+static SedsResult telemetry_send_actuator_command(uint8_t cmd){assert(!g_thread_comm_state_mutex.locked);if(sdk_reject||command_reject)return SEDS_ERR;assert(actuator_count<16);actuator[actuator_count++]=cmd;return SEDS_OK;}
 static SedsResult publish_umbilical_status(uint8_t id,uint8_t state){(void)id;(void)state;assert(!g_thread_comm_state_mutex.locked);status_count++;return SEDS_OK;}
 static uint64_t telemetry_event_clock_snapshot(void){return 0;}
 static overpressure_sample_t latest;
@@ -614,7 +617,7 @@ static void reset_power(void){
  g_overpressure.trusted=1U;
  (void)thread_comm_take_overpressure_ack();
  memset(&latest,0,sizeof latest);ticks=1000;pilot_hw=0;dump_hw=vent_hw=1;g_launch_sequence_active=0;
- report_count=actuator_count=status_count=0;sdk_reject=0;controls_ready=true;
+ report_count=actuator_count=status_count=0;sdk_reject=command_reject=0;controls_ready=true;
 }
 /* Control loop: 1 ms ticks, data thread publishes every 20 ms. */
 static void run(float psi,unsigned ms){
@@ -634,7 +637,7 @@ static void relief_case(void){
  assert(actuator_count==3&&actuator[0]==(CMD_NITROGEN_CLOSE|THREAD_COMM_AUTOMATIC_TAG)&&actuator[1]==(CMD_NITROUS_CLOSE|THREAD_COMM_AUTOMATIC_TAG));
  /* The Actuator Board also enters its Abort safe state (AB command 16). */
  assert(actuator[2]==(16U|THREAD_COMM_AUTOMATIC_TAG));
- assert(has("Valve Board overpressure relief: 870 psi [R1]"));
+ assert(has("Valve Board overpressure relief, limit 850 psi: 870 psi, supply closes and abort sent to Actuator Board [R1]"));
  /* Launch admission is refused while relief owns the valves. */
  assert(thread_comm_request_launch_sequence(42)!=TX_SUCCESS&&!board_launch_latch_is_set());
  /* Close commands for dump/vent and pilot open are refused, opens pass. */
@@ -642,7 +645,7 @@ static void relief_case(void){
  for(unsigned i=0;i<sizeof refused/sizeof refused[0];i++)assert(overpressure_refused(refused[i]));
  assert(!overpressure_refused(CMD_DUMP_OPEN)&&!overpressure_refused(CMD_ABORT)&&!overpressure_refused(CMD_PILOT_CLOSE));
  /* Periodic re-announcement keeps the latch visible. */
- const unsigned before=report_count;run(300.0f,2100);assert(report_count>=before+2&&has("Valve Board overpressure relief: 870 psi [R1]"));
+ const unsigned before=report_count;run(300.0f,2100);assert(report_count>=before+2&&has("Valve Board overpressure relief, limit 850 psi: 870 psi, supply closes and abort sent to Actuator Board [R1]"));
  assert(dump_hw&&vent_hw&&actuator_count==3);
  /* Acknowledge at low pressure: latch clears, nothing re-closes. */
  thread_comm_note_overpressure_ack();run(300.0f,60);assert(has("Valve Board overpressure acknowledged: 870 psi [C1]"));
@@ -682,7 +685,7 @@ static void pilot_abort_case(void){
  assert(g_safety_first_abort.reason==SAFETY_ABORT_OVERPRESSURE);
  thread_comm_safety_report_t r;assert(thread_comm_safety_report_claim(&r)&&r.reason==SAFETY_ABORT_OVERPRESSURE);
  thread_comm_safety_report_finish(r.lease,1);
- assert(has_prefix("Valve Board overpressure relief, main valve open: 970 psi [P1]")&&has_prefix("Valve Board overpressure relief, main valve closed, Abort: 970 psi [A1]"));
+ assert(has_prefix("Valve Board overpressure relief, main valve open, limit 950 psi: 970 psi, supply closes and abort sent to Actuator Board [P1]")&&has_prefix("Valve Board overpressure relief, main valve closed, Abort, limit 950 psi: 970 psi, supply closes and abort sent to Actuator Board [A1]"));
  assert(dump_hw&&vent_hw);
  /* Latch survives Abort; acknowledgement works while Abort is latched. */
  run(200.0f,1100);thread_comm_note_overpressure_ack();run(200.0f,2);
@@ -748,7 +751,11 @@ static void launch_exclusion_case(void){
 static void sdk_retry_case(void){
  reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_IDLE)==TX_SUCCESS);
  sdk_reject=1;run(900.0f,300);assert(dump_hw&&vent_hw&&!actuator_count&&!report_count);
- sdk_reject=0;run(900.0f,60);assert(actuator_count==3&&actuator[2]==(16U|THREAD_COMM_AUTOMATIC_TAG)&&has("Valve Board overpressure relief: 900 psi [R1]"));
+ sdk_reject=0;run(900.0f,60);assert(actuator_count==3&&actuator[2]==(16U|THREAD_COMM_AUTOMATIC_TAG)&&has("Valve Board overpressure relief, limit 850 psi: 900 psi, supply closes and abort sent to Actuator Board [R1]"));
+ /* The notice goes out without the commands, and does not call them sent. */
+ reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_IDLE)==TX_SUCCESS);
+ command_reject=1;run(900.0f,400);assert(!actuator_count&&has("Valve Board overpressure relief, limit 850 psi: 900 psi [R1]"));
+ command_reject=0;run(900.0f,1100);assert(actuator_count==3&&has("Valve Board overpressure relief, limit 850 psi: 900 psi, supply closes and abort sent to Actuator Board [R1]"));
 }
 
 static void invalid_sensor_case(void){
