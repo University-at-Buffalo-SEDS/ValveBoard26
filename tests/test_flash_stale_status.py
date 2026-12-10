@@ -35,7 +35,8 @@ extern FLASH_TypeDef fake_flash;
 #define __HAL_FLASH_INSTRUCTION_CACHE_RESET() ((void)0)
 #define __HAL_FLASH_DATA_CACHE_DISABLE() ((void)0)
 #define __HAL_FLASH_DATA_CACHE_ENABLE() ((void)0)
-#define __DSB() ((void)0)
+void fake_barrier(void);
+#define __DSB() fake_barrier()
 #define __ISB() ((void)0)
 #define FLASH_ECCR_ECCD 0x80000000u
 /* As stm32g4xx_hal_flash.c: FLASH_WaitForLastOperation() fails, and clears,
@@ -74,6 +75,13 @@ MAIN = r'''
 #include "stm32g4xx_hal.h"
 FLASH_TypeDef fake_flash;
 extern const launchcore_storage_driver_t launchcore_board_storage_driver;
+/* The barrier after each store word is where its ECC fault raises NMI. */
+bool storage_ecc_fault(void);
+static int bad_word = -1;
+void fake_barrier(void)
+{
+    if (bad_word >= 0 && bad_word-- == 0) { fake_flash.ECCR = FLASH_ECCR_ECCD; assert(storage_ecc_fault()); }
+}
 int main(void)
 {
     void *flash = mmap((void *)LAUNCHCORE_INTERNAL_FLASH_BASE, LAUNCHCORE_INTERNAL_FLASH_SIZE,
@@ -92,6 +100,14 @@ int main(void)
 
     /* A real failure of the operation itself is still reported. */
     assert(d->write(BOARD_PERSIST_BASE, record, sizeof record) == LAUNCHCORE_STORAGE_ERR_WRITE);
+
+    /* A word just written that fails the ECC check is a failed write, not a hang. */
+    for (int word = 0; word < 2; word++) {
+        bad_word = word;
+        assert(d->write(BOARD_PERSIST_BASE + 64 + 64 * word, record, sizeof record) == LAUNCHCORE_STORAGE_ERR_VERIFY);
+        assert(bad_word == -1);
+    }
+    assert(d->write(BOARD_PERSIST_BASE + 256, record, 13) == LAUNCHCORE_STORAGE_OK);
     return 0;
 }
 '''

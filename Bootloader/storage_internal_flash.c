@@ -98,43 +98,6 @@ static launchcore_storage_status_t storage_erase(uint32_t addr, uint32_t len)
     return status;
 }
 
-static launchcore_storage_status_t storage_write(uint32_t addr, const void *data, uint32_t len)
-{
-    if (data == NULL || len == 0u || (addr & 7u) != 0u || !writable_range(addr, len))
-    {
-        return LAUNCHCORE_STORAGE_ERR_RANGE;
-    }
-    if (!flash_unlock())
-    {
-        return LAUNCHCORE_STORAGE_ERR_WRITE;
-    }
-
-    const uint8_t *src = (const uint8_t *)data;
-    launchcore_storage_status_t status = LAUNCHCORE_STORAGE_OK;
-    for (uint32_t offset = 0u; offset < len; offset += 8u)
-    {
-        uint8_t bytes[8] = {0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
-        uint64_t word;
-        uint32_t take = len - offset;
-        if (take > sizeof(bytes)) take = sizeof(bytes);
-        memcpy(bytes, src + offset, take);
-        memcpy(&word, bytes, sizeof(word));
-        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, addr + offset, word) != HAL_OK)
-        {
-            status = LAUNCHCORE_STORAGE_ERR_WRITE;
-            break;
-        }
-    }
-    (void)HAL_FLASH_Lock();
-    __HAL_FLASH_INSTRUCTION_CACHE_RESET();
-    if (status == LAUNCHCORE_STORAGE_OK &&
-        memcmp((const void *)(uintptr_t)addr, data, len) != 0)
-    {
-        status = LAUNCHCORE_STORAGE_ERR_VERIFY;
-    }
-    return status;
-}
-
 /* A power loss during a write can leave a 64-bit word that fails the flash ECC
  * check. Reading it raises NMI, whose handler asks here. In a store read the
  * word then reads as zero, so it counts as damaged, never as erased. */
@@ -176,6 +139,47 @@ static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint3
     }
     __HAL_FLASH_DATA_CACHE_ENABLE();
     return LAUNCHCORE_STORAGE_OK;
+}
+
+static launchcore_storage_status_t storage_write(uint32_t addr, const void *data, uint32_t len)
+{
+    if (data == NULL || len == 0u || (addr & 7u) != 0u || !writable_range(addr, len))
+    {
+        return LAUNCHCORE_STORAGE_ERR_RANGE;
+    }
+    if (!flash_unlock())
+    {
+        return LAUNCHCORE_STORAGE_ERR_WRITE;
+    }
+
+    const uint8_t *src = (const uint8_t *)data;
+    launchcore_storage_status_t status = LAUNCHCORE_STORAGE_OK;
+    for (uint32_t offset = 0u; offset < len; offset += 8u)
+    {
+        uint8_t bytes[8] = {0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu};
+        uint64_t word;
+        uint32_t take = len - offset;
+        if (take > sizeof(bytes)) take = sizeof(bytes);
+        memcpy(bytes, src + offset, take);
+        memcpy(&word, bytes, sizeof(word));
+        if (HAL_FLASH_Program(FLASH_TYPEPROGRAM_DOUBLEWORD, addr + offset, word) != HAL_OK)
+        {
+            status = LAUNCHCORE_STORAGE_ERR_WRITE;
+            break;
+        }
+    }
+    (void)HAL_FLASH_Lock();
+    __HAL_FLASH_INSTRUCTION_CACHE_RESET();
+    /* Through storage_read: a word just written can fail the ECC check too. */
+    for (uint32_t done = 0u, take; status == LAUNCHCORE_STORAGE_OK && done < len; done += take)
+    {
+        uint8_t back[8];
+        take = len - done < sizeof(back) ? len - done : sizeof(back);
+        if (storage_read(addr + done, back, take) != LAUNCHCORE_STORAGE_OK ||
+            memcmp(back, src + done, take) != 0)
+            status = LAUNCHCORE_STORAGE_ERR_VERIFY;
+    }
+    return status;
 }
 
 static launchcore_storage_status_t enable_memory_mapped(void)
