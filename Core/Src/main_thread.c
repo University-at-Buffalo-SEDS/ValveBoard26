@@ -518,7 +518,7 @@ static void service_link_refusals(void){
     if((pending&THREAD_COMM_REFUSED_LAUNCH)&&log_telemetry_string_asynchronous(SEDS_DT_WARNING,
         "Valve Board refused Launch: pressed before the connection came back. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~THREAD_COMM_REFUSED_LAUNCH;
     if((pending&REFUSED_NO_IGNITER)&&log_telemetry_string_asynchronous(SEDS_DT_WARNING,
-        "Valve Board stopped Launch: no igniter command sent, Pilot stays closed. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~REFUSED_NO_IGNITER;
+        "Valve Board stopped Launch: igniter command not confirmed as sent, Pilot stays closed. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~REFUSED_NO_IGNITER;
 #endif
 }
 static void vent_operator_command(void);

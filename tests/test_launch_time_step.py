@@ -167,7 +167,7 @@ int main(int argc, char **argv) { /* schema, case, state, step in s (0 none), th
         lead(); assert(!warnings == !!pilot_at);
     } else if (CASE("full")) { /* The igniter command cannot be queued for gap passes. */
         sdk_full = (unsigned)gap; press(LINK_COMMAND); until(now_ms + 20000);
-        lead(); assert(warnings == !pilot_at); if (warnings) assert(strstr(warning, "no igniter command sent"));
+        lead(); assert(warnings == !pilot_at); if (warnings) assert(strstr(warning, "igniter command not confirmed as sent"));
     } else assert(!"case");
     link_close(); return 0;
 }

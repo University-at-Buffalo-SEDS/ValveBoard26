@@ -58,8 +58,9 @@ one of these copies, Pilot still opens 10 s after the stamp and the igniter come
   boards.`
 - Pilot opens only if the igniter command to the Actuator Board was queued. It is
   tried until 4.5 s after the stamp. Then the sequence ends with Pilot closed and the
-  `WARNING` `Valve Board stopped Launch: no igniter command sent, Pilot stays
-  closed. ...`
+  `WARNING` `Valve Board stopped Launch: igniter command not confirmed as sent, Pilot
+  stays closed. Treat the motor as live. ...` A failed attempt may have been queued all
+  the same: the igniter can still come on.
 - The station does not undo its countdown for a refused Launch. A second press
   of Launch is not sent.
 - Not covered: a Launch up to 5 s old still passes after a short loss. The board
