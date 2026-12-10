@@ -45,7 +45,9 @@ value being written is the old or the new one. Other damage is still rejected.
 
 A half-written flash word can fail the flash ECC check when it is read, which
 raises NMI. In a store read the handler clears that fault and the word counts
-as damaged. Any other NMI ends in a reset. The host tests cover the repair and
+as damaged. So does a word that only looks erased because the ECC corrected its
+one programmed bit: it cannot be written.
+Any other NMI ends in a reset. The host tests cover the repair and
 the handler's logic, not the real ECC fault.
 
 - [ ] Bench, no gas, no igniter: remove all power (also USB and the debug

@@ -102,12 +102,40 @@ static launchcore_storage_status_t storage_erase(uint32_t addr, uint32_t len)
  * check. Reading it raises NMI, whose handler asks here. In a store read the
  * word then reads as zero, so it counts as damaged, never as erased. */
 static volatile bool store_read, store_ecc;
+/* ECCC and ECCD are cleared by writing 1. */
+static void ecc_clear(uint32_t flag)
+{
+    FLASH->ECCR = (FLASH->ECCR & ~(FLASH_ECCR_ECCC | FLASH_ECCR_ECCD)) | flag;
+}
+static uint64_t flash_word(uint32_t addr) { return *(const volatile uint64_t *)(uintptr_t)addr; }
 bool storage_ecc_fault(void)
 {
     if (!store_read || (FLASH->ECCR & FLASH_ECCR_ECCD) == 0u) return false;
-    FLASH->ECCR |= FLASH_ECCR_ECCD; /* write 1 to clear */
+    ecc_clear(FLASH_ECCR_ECCD);
     store_ecc = true;
     return true;
+}
+/* RM0440 4.3.2: a fault is reported only while both flags are clear, and not for
+ * a word still in the read buffer. So read another word first and clear the old
+ * flag, with no interrupt reading flash in between. An erased word with one
+ * programmed bit is corrected to all ones but cannot be written: damaged too. */
+static uint64_t store_word(uint32_t addr)
+{
+    const uint32_t masked = __get_PRIMASK();
+    __disable_irq();
+    (void)flash_word(LAUNCHCORE_INTERNAL_FLASH_BASE);
+    __DSB();
+    __ISB();
+    ecc_clear(FLASH_ECCR_ECCC);
+    store_ecc = false;
+    store_read = true;
+    uint64_t word = flash_word(addr);
+    __DSB();
+    __ISB();
+    store_read = false;
+    if (store_ecc || (word == UINT64_MAX && (FLASH->ECCR & FLASH_ECCR_ECCC) != 0u)) word = 0u;
+    __set_PRIMASK(masked);
+    return word;
 }
 
 static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint32_t len)
@@ -123,19 +151,15 @@ static launchcore_storage_status_t storage_read(uint32_t addr, void *data, uint3
         memcpy(data, (const void *)(uintptr_t)addr, len);
         return LAUNCHCORE_STORAGE_OK;
     }
-    /* One flash word at a time and uncached, so a fault belongs to this word. */
+    /* Uncached, so that every word really comes from the flash. */
     __HAL_FLASH_DATA_CACHE_DISABLE();
     for (uint32_t done = 0u, take; done < len; done += take)
     {
-        take = 8u - ((addr + done) & 7u);
+        const uint32_t skip = (addr + done) & 7u;
+        const uint64_t word = store_word(addr + done - skip);
+        take = 8u - skip;
         if (take > len - done) take = len - done;
-        store_ecc = false;
-        store_read = true;
-        memcpy((uint8_t *)data + done, (const void *)(uintptr_t)(addr + done), take);
-        __DSB();
-        __ISB();
-        store_read = false;
-        if (store_ecc) memset((uint8_t *)data + done, 0, take);
+        memcpy((uint8_t *)data + done, (const uint8_t *)&word + skip, take);
     }
     __HAL_FLASH_DATA_CACHE_ENABLE();
     return LAUNCHCORE_STORAGE_OK;

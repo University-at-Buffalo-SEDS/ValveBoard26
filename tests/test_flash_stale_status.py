@@ -39,6 +39,10 @@ void fake_barrier(void);
 #define __DSB() fake_barrier()
 #define __ISB() ((void)0)
 #define FLASH_ECCR_ECCD 0x80000000u
+#define FLASH_ECCR_ECCC 0x40000000u
+#define __get_PRIMASK() 0u
+#define __set_PRIMASK(m) ((void)(m))
+#define __disable_irq() ((void)0)
 /* As stm32g4xx_hal_flash.c: FLASH_WaitForLastOperation() fails, and clears,
  * on any error bit that is set when an operation starts. */
 static inline HAL_StatusTypeDef wait_last(void)
@@ -75,7 +79,7 @@ MAIN = r'''
 #include "stm32g4xx_hal.h"
 FLASH_TypeDef fake_flash;
 extern const launchcore_storage_driver_t launchcore_board_storage_driver;
-/* The barrier after each store word is where its ECC fault raises NMI. */
+/* The second of two barriers per store word is where its ECC fault raises NMI. */
 bool storage_ecc_fault(void);
 static int bad_word = -1;
 void fake_barrier(void)
@@ -103,7 +107,7 @@ int main(void)
 
     /* A word just written that fails the ECC check is a failed write, not a hang. */
     for (int word = 0; word < 2; word++) {
-        bad_word = word;
+        bad_word = 2 * word + 1;
         assert(d->write(BOARD_PERSIST_BASE + 64 + 64 * word, record, sizeof record) == LAUNCHCORE_STORAGE_ERR_VERIFY);
         assert(bad_word == -1);
     }
