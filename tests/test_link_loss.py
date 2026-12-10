@@ -48,7 +48,12 @@ static uint64_t now_ms, safety_heartbeat_missing_since_ms, safety_launch_continu
 static uint32_t safety_heartbeat_timeout_count, safety_continuity_loss_count, safety_continuity_loss_latched_count;
 static GPIO_PinState safety_last_continuity_state;
 static continuity_debounce_t safety_continuity;
-static uint64_t safety_now_ms(void) { return now_ms; }
+static uint64_t late_beat; /* Arrives between the check and its request. */
+static unsigned clock_reads;
+static uint64_t safety_now_ms(void) {
+    if (late_beat && ++clock_reads == 2U) assert(thread_comm_note_groundstation_heartbeat(late_beat) == 0);
+    return now_ms;
+}
 static uint64_t telemetry_event_clock_snapshot(void) { return 9000; }
 PRODUCTION_PARTS
 static void boot_outputs(void) { BOOT }
@@ -152,6 +157,10 @@ int main(int argc, char **argv) {
         assert(!thread_comm_request_local_abort(SAFETY_ABORT_HEARTBEAT, 10100, 100, state, 1, 9000, 1));
         assert(!aborted()); return 0;
     }
+    if (CASE("heartbeat_in_the_check")) {
+        run_to(10090); now_ms = late_beat = 10100; safety_check_heartbeat(); late_beat = 0;
+        assert(clock_reads == 2U && !aborted()); run_to(20090); assert(!aborted()); run_to(20100); assert(aborted()); return 0;
+    }
     if (CASE("continuity")) {
         run_to(1000); wire = 0; run_to(1030); assert(!aborted());
         run_to(1040); assert(aborted() && g_safety_first_abort.reason == SAFETY_ABORT_CONTINUITY); return 0;
@@ -225,7 +234,7 @@ class LinkLossTests(unittest.TestCase):
         self.each('recovery_in_window')
 
     def test_a_heartbeat_before_the_claim_wins(self):
-        self.each('heartbeat_at_the_claim')
+        self.each('heartbeat_at_the_claim', 'heartbeat_in_the_check')
 
     def test_before_a_first_heartbeat_only_away_from_the_abort_position(self):
         self.each('never_heard', 'untouched_never_heard')

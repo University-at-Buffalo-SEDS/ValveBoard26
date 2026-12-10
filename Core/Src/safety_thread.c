@@ -40,11 +40,11 @@ static uint64_t safety_now_ms(void)
     return ((uint64_t)tx_time_get() * 1000ULL) / (uint64_t)TX_TIMER_TICKS_PER_SECOND;
 }
 
-static void safety_request_abort(uint32_t reason, const char *message)
+/* heartbeat_ms is the one the caller judged; a newer one stops a heartbeat Abort. */
+static void safety_request_abort(uint32_t reason, uint64_t heartbeat_ms, const char *message)
 {
     (void)message; /* Network thread reports the current owner-tagged local cause. */
     const uint64_t failure_ms = safety_now_ms();
-    const uint64_t heartbeat_ms = thread_comm_get_groundstation_heartbeat_ms();
     const uint8_t flight_state = thread_comm_get_flight_state();
     const uint32_t continuity = HAL_GPIO_ReadPin(Continuity_GPIO_Port, Continuity_Pin);
     const uint64_t origin_utc = telemetry_event_clock_snapshot();
@@ -76,7 +76,7 @@ static void safety_check_heartbeat(void)
     if ((now_ms >= since_ms) && ((now_ms - since_ms) >= SAFETY_HEARTBEAT_TIMEOUT_MS))
     {
         safety_heartbeat_timeout_count++;
-        safety_request_abort(SAFETY_ABORT_HEARTBEAT, "Valve safety abort: heartbeat timeout");
+        safety_request_abort(SAFETY_ABORT_HEARTBEAT, last_heartbeat_ms, "Valve safety abort: heartbeat timeout");
     }
 }
 
@@ -103,7 +103,7 @@ static void safety_check_continuity(void)
     {
         safety_continuity_loss_count++;
         safety_continuity_loss_latched_count++;
-        safety_request_abort(SAFETY_ABORT_CONTINUITY, "Valve safety abort: continuity lost");
+        safety_request_abort(SAFETY_ABORT_CONTINUITY, thread_comm_get_groundstation_heartbeat_ms(), "Valve safety abort: continuity lost");
         return;
     }
 
