@@ -65,5 +65,9 @@ int main(void)
         posted = 1; seq = 400; lx_ab_query(&a, &B, 400, 5000, &r); const int no = r.igniter == LX_IGNITER_NO && !posted; m.kind = LX_CONFIRM; held = 1; lx_ab_receive(&a, &B, &m, 5000, &x); check("6d the station asks AB: \"no\" only when it is final", early && taken && still && no && x.ab_state == LX_AB_NEVER_ARMED && !may(&a, 400));
         a = (lx_ab_t){.boot = 1}; ran = LX_SINCE_OVER; lx_ab_query(&a, &B, 500, 0, &r); m.kind = LX_COMMAND; m.stamp = 500; lx_ab_receive(&a, &B, &m, 1, &x); check("6e asked after 5 s for a launch it never got", r.igniter == LX_IGNITER_NO && r.ab_state == LX_AB_NEVER_ARMED && x.reason != LX_OK);
         a = (lx_ab_t){.boot = 1, .state = LX_AB_NEVER_ARMED, .stamp = 600, .over = true}; lx_ab_query(&a, &B, 550, 0, &r); check("6f an older launch than the one it holds: not known", r.igniter == LX_IGNITER_UNKNOWN); }
+    { /* 7: AB restarted with the mark of a launch: VB's cancel for that stamp reaches the owner, unless Pilot opened */
+        lx_ab_t a = {.boot = 2}; clean(); ran = LX_SINCE_NO; held = 1; seq = 100; lx_message_t m = {.kind = LX_CANCEL, .stamp = 90, .boot = 1, .outcome = LX_ENDED}; lx_ab_receive(&a, &B, &m, 10, &r); const int other = held;
+        m.stamp = 100; m.outcome = LX_PILOT_OPENED; lx_ab_receive(&a, &B, &m, 20, &r); const int opened = held; m.outcome = LX_ENDED; lx_ab_receive(&a, &B, &m, 30, &r);
+        check("7 cancel after a restart", other && opened && !held && r.kind == LX_CANCELLED && r.igniter == LX_IGNITER_UNKNOWN); }
     printf("%d failed\n", fails); return fails != 0;
 }

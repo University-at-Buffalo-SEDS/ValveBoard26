@@ -197,6 +197,8 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
         if (m->reason == LX_OTHER_VERSION) { answer->reason = LX_BY_AB | LX_OTHER_VERSION; return; }
         if (m->kind == LX_CANCEL) {
             if (m->stamp > a->ended) a->ended = m->stamp;
+            /* This board may have restarted with the mark of that launch. After Pilot opened the mark stays. */
+            if (m->outcome != LX_PILOT_OPENED) board->disarm(board->context, m->stamp);
             answer->reason = m->reason;
             (void)ab_not_held(a, board, now, answer);
             return;

@@ -94,7 +94,8 @@ typedef uint8_t (*lx_admit_t)(void *context, uint64_t stamp);
  * Unless NO, *age is the time since the press in ms, 0 for one from the future. */
 enum { LX_SINCE_NO, LX_SINCE_YES, LX_SINCE_OVER };
 /* The control owner takes or drops the igniter sequence of this stamp. arm returns true only once the owner holds it;
- * after false the owner may still take it later. disarm also drops one it has not taken yet, and may be called again. */
+ * after false the owner may still take it later. disarm also drops one it has not taken yet, and may be called again,
+ * also for a launch from before this board's restart. */
 typedef struct {
     void *context;
     lx_admit_t admit;
