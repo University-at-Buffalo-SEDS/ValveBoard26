@@ -17,6 +17,11 @@ ValveBoard26 targets the STM32G491 and controls fill-system valves while
 sampling the board's ADC inputs. It exchanges commands, acknowledgements, and
 telemetry over SEDSNet CAN-FD.
 
+Debug builds send console diagnostics over USB. In Release the USB writer
+discards its bytes, so the telemetry and allocator console calls evaluate
+their arguments without formatting a console message. Station-bound reports
+and formatted buffers use the standard C formatting functions in both builds.
+
 CMake tracks SEDSNet `main` with an on-disk fallback when offline, and fetches
 SEDS LaunchCore 3.0 (pinned commit); no dependency submodules are required.
 LaunchCore packages factory, application, and `.seds` OTA images according to

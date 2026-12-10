@@ -125,6 +125,12 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     FIRMWARE_USB_DEBUG_ENABLED=$<IF:$<CONFIG:Debug>,1,0>
 )
 
+# These are the three console writers. tlsf_board.c includes the vendored allocator.
+set_property(SOURCE Core/Src/telemetry.c Core/Src/telemetry_hooks.c Core/Src/tlsf_board.c
+    APPEND PROPERTY COMPILE_OPTIONS
+    "$<$<CONFIG:Release>:-include>"
+    "$<$<CONFIG:Release>:${CMAKE_CURRENT_SOURCE_DIR}/Core/Inc/release_no_printf.h>")
+
 # Remove wrong libob.a library dependency when using cpp files
 list(REMOVE_ITEM CMAKE_C_IMPLICIT_LINK_LIBRARIES ob)
 
