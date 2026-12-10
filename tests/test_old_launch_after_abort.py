@@ -26,11 +26,15 @@ static void launch(uint64_t at, uint64_t stamp) {
                               .payload_len = 1, .timestamp = stamp, .time_epoch = epoch};
     station_ms = at; (void)Valve_Command_handler(&p, 0); control();
 }
+/* FLIGHT_STATE Launch starts nothing, but would switch the automatic aborts off. */
+static void late_state(uint64_t stamp) {
+    assert(thread_comm_apply_network_flight_state(VALVE_FLIGHT_STATE_LAUNCH, (uint64_t)epoch << 47 | stamp) != TX_SUCCESS);
+}
 /* For 15 s after it nothing may open, whatever copies of the old Launch arrive. */
 static void nothing_starts(uint64_t stamp) {
     const uint32_t starts = g_launch_sequence_start_count;
     for (const uint64_t end = now_ms + 15000; now_ms < end; now_ms += 10) {
-        if (now_ms % 500 == 0) launch(T + now_ms, stamp);
+        if (now_ms % 500 == 0) { late_state(stamp); launch(T + now_ms, stamp); late_state(stamp); }
         control(); assert(!pilot_port.ODR);
     }
     assert(g_launch_sequence_start_count == starts);
@@ -62,7 +66,7 @@ int main(int argc, char **argv) {
     const uint64_t pressed = T + 1000;
     if (CASE("plain")) { new_launch_works(); return 0; }
     if (CASE("running") || CASE("running_recovered")) launch(pressed, pressed);
-    now_ms += 1000;
+    now_ms += strncmp(argv[1], "near", 4) ? 1000 : 5;
     /* The ABORT: as the app sends it, with the Launch's own stamp, or without a time. */
     static const char manual[] = "SEDS_MANUAL_ABORT_V1:K";
     if (CASE("equal_stamp")) abort_from(manual, sizeof manual - 1, pressed);
@@ -70,7 +74,7 @@ int main(int argc, char **argv) {
     else abort_from(manual, sizeof manual - 1, T + now_ms);
     assert(aborted());
     if (CASE("restart") || CASE("restart_recovered")) { assert(thread_comm_init(&pool) == 0); assert(aborted()); }
-    if (CASE("recovered") || CASE("running_recovered") || CASE("restart_recovered")) {
+    if (CASE("recovered") || CASE("near_recovered") || CASE("running_recovered") || CASE("restart_recovered")) {
         now_ms += 500; recover(T + now_ms);
         nothing_starts(pressed); new_launch_works(); return 0;
     }
@@ -92,10 +96,10 @@ class OldLaunchAfterAbortTests(base.PilotRefusalTests):
         base.build(cls, test_link_loss.HARNESS.split('int main(')[0] + main, (STUBS, base.function(telemetry, 'Abort_handler')))
 
     def test_while_aborted(self):
-        self.each('late', 'running', 'equal_stamp', 'no_time', 'restart', states=(2, 6))
+        self.each('late', 'near', 'running', 'equal_stamp', 'no_time', 'restart', states=(2, 6))
 
     def test_after_a_recovery_only_a_new_launch_starts(self):
-        self.each('recovered', 'running_recovered', 'restart_recovered', 'epoch_recovered', states=(2, 6))
+        self.each('recovered', 'near_recovered', 'running_recovered', 'restart_recovered', 'epoch_recovered', states=(2, 6))
 
     def test_a_launch_without_an_abort(self):
         self.each('plain', states=(2, 6))
