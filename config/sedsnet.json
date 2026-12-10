@@ -780,6 +780,21 @@
       ],
       "reliable": "Unordered",
       "priority": 200
+    },
+    {
+      "rust": "LaunchExchange",
+      "name": "LAUNCH_EXCHANGE",
+      "id": 202,
+      "doc": "Launch confirmation between the valve and the actuator board, 24 bytes, launch_exchange.h. One explicit receiver per packet. Ordinary class, so that a waiting copy can be replaced by one with fresh times.",
+      "class": "Data",
+      "element": {
+        "kind": "Static",
+        "data_type": "UInt8",
+        "count": 24
+      },
+      "endpoints": [],
+      "reliable": "Unordered",
+      "priority": 200
     }
   ]
 }

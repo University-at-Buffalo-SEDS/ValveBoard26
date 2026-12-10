@@ -1,0 +1,69 @@
+/* One case per review point. */
+#include "launch_exchange.h"
+#include <stdio.h>
+#include <string.h>
+#define may lx_ab_igniter_on
+#define by_hand lx_ab_by_hand
+static int posted, held, fails, on; static uint32_t at; static uint64_t seq;
+static uint8_t admit(void *c, uint64_t s) { (void)c; (void)s; return 0; }
+static bool arm(void *c, uint64_t s, uint32_t t) { (void)c; if (!held) { posted = 1; at = t; seq = s; } return held; }
+static void disarm(void *c, uint64_t s) { (void)c; if (seq == s) posted = held = on = 0; }
+static uint8_t ran; static uint32_t old; static uint8_t since(void *c, uint64_t s, uint32_t *age) { (void)c; (void)s; *age = old; return ran; }
+static const lx_ab_board_t B = {0, admit, arm, disarm, since};
+static void pump(lx_vb_t *v, lx_ab_t *a, uint32_t t, int lost) { lx_message_t o, r, x; lx_vb_service(v, t, &o); if (o.kind && !lost) { lx_ab_receive(a, &B, &o, t, &r); if (r.kind) lx_vb_receive(v, &r, t, &x); } lx_ab_service(a, t, &o); if (o.kind && !lost) { lx_vb_receive(v, &o, t, &x); if (x.kind) lx_ab_receive(a, &B, &x, t, &r); } }
+static void check(const char *n, int ok) { printf("%s: %s\n", n, ok ? "ok" : "FAIL"); fails += !ok; }
+static void clean(void) { posted = held = on = 0; seq = 0; at = 0; }
+int main(void)
+{
+    lx_message_t r, x;
+    { /* 1a: the owner takes the sequence so late that the next CONFIRM is too late */
+        int bad = 0;
+        for (uint32_t take = 4800; take < 5400; take += 5) for (uint32_t link = 4700; link < 5000; link += 10) {
+            lx_vb_t v = {.boot = 1}; lx_ab_t a = {.boot = 1}; clean(); int fired = 0; lx_vb_start(&v, 100, 5000, 10000, 0);
+            for (uint32_t t = 0; t < 16000; t++) { pump(&v, &a, t, t < link); if (posted && t >= take) { posted = 0; held = 1; } if (held && !on && t >= at && t < at + 10000U && may(&a, seq)) on = fired = 1; }
+            bad += v.outcome == LX_DENIED && fired;
+        }
+        check("1a denied although the igniter was on", !bad); }
+    { /* 1b: a CANCEL after "too late" still reaches the owner */
+        lx_ab_t a = {.boot = 1}; clean(); lx_message_t m = {.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 100}; lx_ab_receive(&a, &B, &m, 0, &r);
+        m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 50, &r); lx_ab_receive(&a, &B, &m, 150, &r); posted = 1; seq = 100; m.kind = LX_CANCEL; lx_ab_receive(&a, &B, &m, 160, &r); check("1b cancel drops a sequence that is still on its way", !posted && !held); }
+    { /* 1c: a CONFIRM that comes too late takes back what an earlier one left on its way */
+        lx_ab_t a = {.boot = 1}; clean(); lx_message_t m = {.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 100}; lx_ab_receive(&a, &B, &m, 0, &r);
+        m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 50, &r); const int way = posted; lx_ab_receive(&a, &B, &m, 100, &r); check("1c too late: the sequence on its way is dropped", way && !posted && r.reason == (LX_BY_AB | LX_TOO_LATE)); }
+    { /* 2: an old COMMAND does not replace a newer accepted launch */
+        lx_ab_t a = {.boot = 1}; clean(); held = 1; lx_message_t m = {.kind = LX_COMMAND, .stamp = 200, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &m, 0, &r);
+        m.stamp = 100; lx_ab_receive(&a, &B, &m, 10, &r); const int refused = r.reason == (LX_BY_AB | LX_NOT_NEWER); m.stamp = 200; m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 20, &r); check("2 older command", refused && r.ab_state == LX_AB_ARMED); }
+    { /* 3: boot number 0 */
+        lx_ab_t a = {.boot = 0}; clean(); lx_message_t m = {.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &m, 0, &r); check("3a AB with boot 0 refuses", r.reason == (LX_BY_AB | LX_STORAGE));
+        lx_vb_t v = {.boot = 1}; m = (lx_message_t){.kind = LX_ACCEPTED, .stamp = 100, .igniter_in = 4990, .ab_state = LX_AB_NEVER_ARMED, .igniter = LX_IGNITER_NO}; lx_vb_start(&v, 100, 5000, 10000, 0); lx_vb_receive(&v, &m, 10, &x); check("3b VB takes no answer with boot 0", !v.confirmed);
+        v = (lx_vb_t){.boot = 1}; lx_vb_start(&v, 100, 5000, 10000, 0); m.boot = 4; lx_vb_receive(&v, &m, 10, &x); m.kind = LX_CONFIRMED; m.ab_state = LX_AB_ARMED; lx_vb_receive(&v, &m, 20, &x); const int go = v.outcome == LX_GO; m.boot = 0; lx_vb_receive(&v, &m, 6000, &x); check("3c a restart to boot 0 is seen", go && v.outcome == LX_ENDED); }
+    { /* 4: a cancel between the decision and the output */
+        lx_ab_t a = {.boot = 1}; clean(); held = 1; lx_message_t m = {.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &m, 0, &r); m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 20, &r);
+        m.kind = LX_CANCEL; lx_ab_receive(&a, &B, &m, 5000, &r); const int said_no = r.igniter == LX_IGNITER_NO, allowed = may(&a, 100); check("4 no switch-on after AB said \"no\"", !(said_no && allowed)); }
+    { /* 5: by hand between accepted and armed, before the command, and at a board that never got the launch */
+        lx_ab_t a = {.boot = 1}; clean(); lx_vb_t v = {.boot = 1}; lx_vb_start(&v, 100, 5000, 10000, 0); lx_message_t o; lx_vb_service(&v, 0, &o); lx_ab_receive(&a, &B, &o, 0, &r); by_hand(&a, true, 30); by_hand(&a, false, 60); lx_vb_cancel(&v, LX_ABORT_OPERATOR, 100);
+        for (uint32_t t = 100; t < 400; t++) pump(&v, &a, t, 0);
+        check("5a by hand after accepted", v.outcome == LX_ENDED && v.igniter == LX_IGNITER_YES);
+        a = (lx_ab_t){.boot = 1}; v = (lx_vb_t){.boot = 1}; lx_vb_start(&v, 200, 5000, 10000, 0); by_hand(&a, true, 10); for (uint32_t t = 100; t < 300; t++) pump(&v, &a, t, 0); lx_vb_cancel(&v, LX_ABORT_OPERATOR, 300); for (uint32_t t = 300; t < 600; t++) pump(&v, &a, t, 0); check("5b by hand before the command", v.outcome == LX_ENDED);
+        a = (lx_ab_t){.boot = 1}; v = (lx_vb_t){.boot = 1}; lx_vb_start(&v, 300, 5000, 10000, 0); by_hand(&a, true, 10); by_hand(&a, false, 900); for (uint32_t t = 0; t < 7000; t++) pump(&v, &a, t, t < 6000); check("5c by hand, AB never got the launch", v.outcome == LX_ENDED);
+        ran = LX_SINCE_OVER; a = (lx_ab_t){.boot = 1}; lx_message_t m = {.kind = LX_CANCEL, .stamp = 400, .boot = 1}; by_hand(&a, true, 50000); by_hand(&a, false, 50100); old = 25000; lx_ab_receive(&a, &B, &m, 74000, &r); const int yes = r.igniter == LX_IGNITER_YES; lx_ab_query(&a, &B, 400, 74000, &x);
+        check("5d by hand after the press, link back 23 s later", yes && x.igniter == LX_IGNITER_YES); old = 2000; lx_ab_receive(&a, &B, &m, 74000, &r); check("5e by hand 22 s before the press does not count", r.igniter == LX_IGNITER_NO); old = 0; ran = 0; }
+    { /* 6: AB's final "no", and only that, reaches the station */
+        lx_ab_t a = {.boot = 1}; lx_vb_t v = {.boot = 1}; clean(); ran = LX_SINCE_YES; lx_vb_start(&v, 100, 5000, 10000, 0);
+        for (uint32_t t = 0; t < 5500; t++) pump(&v, &a, t, 1);
+        lx_vb_report(&v, &r); const int open = r.outcome == LX_DENIED && r.igniter == LX_IGNITER_UNKNOWN && r.flags == LX_CANCEL_OPEN;
+        for (uint32_t t = 5500; t < 7000; t++) pump(&v, &a, t, 0);
+        lx_vb_report(&v, &r); check("6a AB never heard of the launch: \"no\" after its answer", open && r.igniter == LX_IGNITER_NO && r.ab_state == LX_AB_NEVER_ARMED && !r.flags);
+        a = (lx_ab_t){.boot = 2}; v = (lx_vb_t){.boot = 1}; ran = LX_SINCE_NO; lx_vb_start(&v, 200, 5000, 10000, 0); for (uint32_t t = 0; t < 7000; t++) pump(&v, &a, t, t < 5500);
+        lx_vb_report(&v, &r); check("6b AB restarted after the press: not known", r.igniter == LX_IGNITER_UNKNOWN && !r.flags);
+        /* AB accepts, says "no" so far, arms, fires unseen and restarts */
+        v = (lx_vb_t){.boot = 1}; lx_vb_start(&v, 300, 5000, 10000, 0); lx_message_t m = {.kind = LX_ACCEPTED, .stamp = 300, .boot = 1, .igniter_in = 4990, .ab_state = LX_AB_NEVER_ARMED, .igniter = LX_IGNITER_NO}; lx_vb_receive(&v, &m, 10, &x);
+        m = (lx_message_t){.kind = LX_CONFIRMED, .stamp = 300, .boot = 2, .reason = LX_BY_AB | LX_RESTARTED}; lx_vb_receive(&v, &m, 7000, &x); m.kind = LX_CANCELLED; lx_vb_receive(&v, &m, 7100, &x);
+        lx_vb_report(&v, &r); check("6c an earlier \"no\" is not repeated after a restart", r.outcome == LX_ENDED && r.igniter == LX_IGNITER_UNKNOWN);
+        a = (lx_ab_t){.boot = 1}; clean(); ran = LX_SINCE_YES; lx_ab_query(&a, &B, 400, 0, &r); const int early = r.igniter == LX_IGNITER_UNKNOWN;
+        m = (lx_message_t){.kind = LX_COMMAND, .stamp = 400, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &m, 0, &r); const int taken = r.reason == LX_OK; lx_ab_query(&a, &B, 400, 4999, &r); const int still = r.igniter == LX_IGNITER_UNKNOWN;
+        posted = 1; seq = 400; lx_ab_query(&a, &B, 400, 5000, &r); const int no = r.igniter == LX_IGNITER_NO && !posted; m.kind = LX_CONFIRM; held = 1; lx_ab_receive(&a, &B, &m, 5000, &x); check("6d the station asks AB: \"no\" only when it is final", early && taken && still && no && x.ab_state == LX_AB_NEVER_ARMED && !may(&a, 400));
+        a = (lx_ab_t){.boot = 1}; ran = LX_SINCE_OVER; lx_ab_query(&a, &B, 500, 0, &r); m.kind = LX_COMMAND; m.stamp = 500; lx_ab_receive(&a, &B, &m, 1, &x); check("6e asked after 5 s for a launch it never got", r.igniter == LX_IGNITER_NO && r.ab_state == LX_AB_NEVER_ARMED && x.reason != LX_OK);
+        a = (lx_ab_t){.boot = 1, .state = LX_AB_NEVER_ARMED, .stamp = 600, .over = true}; lx_ab_query(&a, &B, 550, 0, &r); check("6f an older launch than the one it holds: not known", r.igniter == LX_IGNITER_UNKNOWN); }
+    printf("%d failed\n", fails); return fails != 0;
+}
