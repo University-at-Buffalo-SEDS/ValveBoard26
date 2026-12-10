@@ -123,7 +123,20 @@ int main(int argc, char **argv) {
         assert(thread_comm_overpressure_effect(THREAD_COMM_OVERPRESSURE_ANY_STATE, pilot, 0));
         run_to(12010); assert(!aborted()); /* Between close and Abort. */
         assert(thread_comm_request_overpressure_abort(now_ms, 960, 9000) && aborted());
-        assert(g_safety_first_abort.reason == SAFETY_ABORT_OVERPRESSURE && !g_overpressure_pilot); return 0;
+        assert(g_safety_first_abort.reason == SAFETY_ABORT_OVERPRESSURE); return 0;
+    }
+    if (CASE("recovery_in_window")) { /* Reset or Resync ends the window; link loss is supervised again. */
+        BoardRecoverySnapshot s;
+        run_to(1000);
+        assert(thread_comm_overpressure_effect(THREAD_COMM_OVERPRESSURE_OWN_RELIEF, relief, 0));
+        assert(thread_comm_overpressure_effect(THREAD_COMM_OVERPRESSURE_REFUSE_ABORT, pilot, (void *)&pilot_port));
+        assert(board_recovery_snapshot(&s) == 0 && board_recovery_begin_prepare(1, s.abort_epoch) == 0 && aborted());
+        relief(0); pilot(0);
+        (void)board_recovery_apply_safe(1, s.abort_epoch, &s); board_recovery_execute_owned();
+        assert(!aborted());
+        thread_comm_overpressure_release(); assert(thread_comm_set_flight_state(state) == 0);
+        no_servo_close(); dump_servo_close();
+        beat(2000); run_to(11990); assert(!aborted()); run_to(12000); assert(aborted()); return 0;
     }
     if (CASE("relief_only")) { /* Relief without the window changes nothing. */
         assert(thread_comm_overpressure_effect(THREAD_COMM_OVERPRESSURE_OWN_RELIEF, relief, 0));
@@ -197,6 +210,9 @@ class LinkLossTests(unittest.TestCase):
         self.each('overpressure', 'relief_only')
         main = (ROOT / 'Core/Src/main_thread.c').read_text()
         self.assertEqual(re.findall(r'REFUSE_ABORT,(.*?)\)\)', main), ['overpressure_pilot_locked,(void*)&open'])
+
+    def test_a_recovery_in_the_overpressure_window_keeps_link_supervision(self):
+        self.each('recovery_in_window')
 
     def test_a_heartbeat_before_the_claim_wins(self):
         self.each('heartbeat_at_the_claim')

@@ -49,8 +49,9 @@ static uint8_t g_safety_report_closing;
 static uint8_t g_recovery_desired;
 static uint32_t g_recovery_expected_epoch;
 static uint32_t g_recovery_completed_epoch;
-/* Overpressure opened the main valve; cleared by the Abort that ends it. */
-static uint8_t g_overpressure_pilot;
+/* Recovery epoch in which overpressure opened the main valve, 0 none. Every
+ * Abort and every completed recovery starts a new epoch, which ends the window. */
+static uint32_t g_overpressure_pilot_epoch;
 static uint8_t (*g_recovery_read_outputs)(uint32_t *);
 static uint8_t (*g_recovery_prepare)(uint8_t);
 static void (*g_recovery_finish)(void);
@@ -163,7 +164,6 @@ static void thread_comm_latch_abort_locked(uint8_t new_manual_intent)
     }
     board_abort_latch_set();
     g_thread_comm_abort = 1U;
-    g_overpressure_pilot = 0U;
 }
 
 
@@ -207,7 +207,8 @@ static uint8_t link_loss_armed_locked(void)
 {
     uint32_t mask = 0U;
     if (g_safety_report_closing || board_launch_latch_is_set() || g_thread_comm_abort ||
-        g_overpressure_pilot || g_thread_comm_flight_state >= VALVE_FLIGHT_STATE_LAUNCH) return 0U;
+        g_overpressure_pilot_epoch == g_thread_comm_recovery_epoch ||
+        g_thread_comm_flight_state >= VALVE_FLIGHT_STATE_LAUNCH) return 0U;
     return g_thread_comm_flight_state > VALVE_FLIGHT_STATE_IDLE || g_recovery_read_outputs == 0 ||
         (g_recovery_read_outputs(&mask) & BOARD_RECOVERY_OUTPUTS_VALID) == 0U || mask != 6U;
 }
@@ -262,7 +263,7 @@ uint8_t thread_comm_overpressure_effect(uint8_t flags, void (*apply)(void *), vo
         (!(flags & THREAD_COMM_OVERPRESSURE_REFUSE_ABORT) || !g_thread_comm_abort);
     if (allowed) {
         if (flags & THREAD_COMM_OVERPRESSURE_OWN_RELIEF) g_overpressure_relief_owned = 1U;
-        if (flags & THREAD_COMM_OVERPRESSURE_REFUSE_ABORT) g_overpressure_pilot = 1U;
+        if (flags & THREAD_COMM_OVERPRESSURE_REFUSE_ABORT) g_overpressure_pilot_epoch = g_thread_comm_recovery_epoch;
         apply(context);
     }
     if (tx_mutex_put(&g_thread_comm_state_mutex) != TX_SUCCESS) g_command_admission_fault = 1U;
@@ -301,7 +302,7 @@ uint8_t thread_comm_request_overpressure_abort(uint64_t at_ms, uint32_t detail, 
     if (!g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return 0U;
     uint8_t claimed = 0U;
-    g_overpressure_pilot = 0U;
+    g_overpressure_pilot_epoch = 0U;
     if (!g_thread_comm_abort && !overpressure_burn_locked()) {
         thread_comm_latch_abort_locked(0U);
         safety_record_first_abort(SAFETY_ABORT_OVERPRESSURE, at_ms, g_thread_comm_groundstation_heartbeat_ms,
@@ -426,7 +427,8 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_safety_report = (thread_comm_safety_report_t){0};
     g_safety_report_inflight_lease = g_safety_report_inflight_cause = g_safety_report_last_lease = 0U;
     g_safety_report_closing = 0U;
-    g_overpressure_relief_owned = g_overpressure_pilot = 0U;
+    g_overpressure_relief_owned = 0U;
+    g_overpressure_pilot_epoch = 0U;
     /* Queue initialization never reconstructs a physical operation from backup. */
     launch_revoke_locked();
     g_accepted_launch.initial_verified=0U;

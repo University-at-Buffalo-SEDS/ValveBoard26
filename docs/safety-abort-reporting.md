@@ -15,7 +15,7 @@ heartbeat. A link that returns within 10 s aborts nothing.
   does. Test Fire fills at Idle. Tank pressure is not used: a disconnected sensor
   reads about 0 psi.
 - Not during the overpressure main-valve window: that ends in its own Abort
-  after 3 s and is not cut short.
+  after 3 s and is not cut short. A recovery (Reset, Resync) ends the window too.
 - Never once Launch is accepted, also when the 10 s were already running; the
   post-Launch auto-vent has its own rule.
 
