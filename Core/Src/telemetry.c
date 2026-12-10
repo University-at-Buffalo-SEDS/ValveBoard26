@@ -37,6 +37,7 @@ extern int telemetry_router_leave(void);
 #include <stdio.h>
 #include <string.h>
 #include "thread_comm.h"
+#include "launch_network.h"
 #include "board_recovery_transport.h"
 #include "network_stamp.h"
 #include "board_abort_latch.h"
@@ -558,6 +559,10 @@ static SedsResult control_packet_handler(const SedsPacketView *packet, void *use
 
   if (packet != NULL && packet->ty == SEDS_DT_HEARTBEAT)
     return Heartbeat_handler(packet, user);
+  if (packet != NULL && packet->ty == SEDS_DT_LAUNCH_EXCHANGE) {
+    launch_network_handle(packet);
+    return SEDS_OK;
+  }
   if (packet != NULL && packet->ty != SEDS_DT_VALVE_COMMAND) return SEDS_OK;
   return Valve_Command_handler(packet, user);
 }

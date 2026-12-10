@@ -108,9 +108,9 @@ int main(int argc, char **argv) {
         run_to(10100); assert(aborted() && g_safety_first_abort.reason == SAFETY_ABORT_HEARTBEAT);
         assert(g_safety_report.reason == SAFETY_ABORT_HEARTBEAT); return 0;
     }
-    if (CASE("launch")) { /* Accepted with the 10 s almost over. */
+    if (CASE("launch")) { /* Confirmed with the 10 s almost over. */
         run_to(10090); assert(!aborted());
-        assert(thread_comm_request_network_launch_original_at(10090, "GS", 2U, 10090U, tick(), tick) == TX_SUCCESS);
+        assert(confirmed_launch(thread_comm_request_network_launch_original_at(10090, "GS", 2U, 10090U, tick(), tick), 10090) == TX_SUCCESS);
         assert(board_launch_latch_is_set());
         assert(!thread_comm_request_local_abort(SAFETY_ABORT_HEARTBEAT, 10100, 100, state, 1, 9000, 1));
         pilot_port.ODR = 1; run_to(20000); wire = 0; run_to(60000);
@@ -204,7 +204,7 @@ def build(cls, harness=HARNESS, more='', link=()):
 class LinkLossTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        build(cls)
+        build(cls, HARNESS.replace('int main(', f'#include "{ROOT}/tests/fixtures/launch_exchange/actuator_board.inc"\nint main(', 1))
 
     def each(self, *scenarios, states=(0, 1, 2, 6)):
         for scenario in scenarios:
@@ -222,7 +222,7 @@ class LinkLossTests(unittest.TestCase):
     def test_aborts_with_pilot_open_in_a_test(self):
         self.each('pilot_open', 'only_pilot_open')
 
-    def test_accepting_launch_cancels_a_running_timeout(self):
+    def test_a_confirmed_launch_cancels_a_running_timeout(self):
         self.each('launch')
 
     def test_overpressure_main_valve_window_is_not_cut_short(self):

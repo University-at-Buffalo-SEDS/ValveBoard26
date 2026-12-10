@@ -153,10 +153,10 @@ int main(void) {
     flight_state=0; launch_latch=0; now_ms=50000; hold(0, CONTINUITY_DEBOUNCE_SAMPLES);
     assert(safety_launch_continuity_loss_since_ms==0);
     /* That break carried over into Launch counts from Launch, as before. */
-    flight_state=7; now_ms=60000; hold(0, 1);
+    flight_state=7; launch_latch=1; now_ms=60000; hold(0, 1);
     assert(!aborted && safety_launch_continuity_loss_since_ms==60000);
     hold(1, CONTINUITY_DEBOUNCE_SAMPLES); assert(safety_launch_continuity_loss_since_ms==0);
-    flight_state=3; allowed=1; continuity=1;
+    launch_latch=0; flight_state=3; allowed=1; continuity=1;
 """
         else:
             code += r"""

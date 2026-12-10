@@ -10,12 +10,13 @@ import test_link_loss
 from test_launch_abort_policy import function
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+PEER = (ROOT / 'tests/fixtures/launch_exchange/actuator_peer.inc').read_text()
 
 STUBS = r"""
 #define TELEMETRY_ENABLED 1
 typedef int SedsResult;
 enum { SEDS_OK = 0, SEDS_BAD_ARG = -1, SEDS_IO = -9, SEDS_HANDLER_ERROR = -3 };
-enum { SEDS_DT_HEARTBEAT = 106, SEDS_DT_VALVE_COMMAND = 245583120, SEDS_DT_WARNING = 7 };
+enum { SEDS_DT_HEARTBEAT = 106, SEDS_DT_VALVE_COMMAND = 245583120, SEDS_DT_WARNING = 7, SEDS_DT_LAUNCH_EXCHANGE = 202 };
 typedef struct {
     uint32_t ty; const char *sender; size_t sender_len; const uint8_t *payload; size_t payload_len;
     uint64_t timestamp; uint16_t time_epoch;
@@ -66,12 +67,12 @@ static SedsResult log_telemetry_string_asynchronous(uint32_t ty, const char *tex
 }
 static uint64_t telemetry_stamp_network_ms(uint64_t k) { return k; }
 static void telemetry_publish_flight_state_at(uint8_t s, uint64_t t) { (void)s; (void)t; }
-static int telemetry_send_actuator_command_at(uint8_t c, uint64_t t) { (void)c; (void)t; return 0; }
+static void launch_network_handle(const SedsPacketView *p) { (void)p; }
 static uint8_t overpressure_refused(thread_comm_msg_t c) { (void)c; return 0; } /* tests/test_overpressure.py */
 static void vent_operator_command(void) {}
 static void main_thread_force_outputs_safe_off(void) { abort(); }
 static thread_comm_launch_owner_t g_launch_owner;
-static uint8_t g_launch_sequence_actuator_started, g_launch_sequence_pilot_opened, g_launch_sequence_completed;
+static uint8_t g_launch_sequence_pilot_opened, g_launch_sequence_completed;
 static uint32_t g_launch_manual_epoch, g_launch_sequence_start_count, g_launch_sequence_service_count;
 static uint32_t g_launch_sequence_pilot_attempt_count, g_launch_sequence_finish_count;
 static ULONG g_launch_sequence_last_elapsed_ticks, g_launch_sequence_start_ticks;
@@ -84,8 +85,10 @@ MAIN = r"""
 #define EPOCH 3U
 static uint16_t epoch = EPOCH;
 static void safety(void) { safety_check_heartbeat(); safety_check_continuity(); }
+ACTUATOR_PEER
 static void control(void) { /* One control pass. */
     thread_comm_msg_t m; uint32_t e;
+    peer_pass();
     service_link_refusals(); service_launch_sequence_request();
     while (thread_comm_receive_owned(&m, &e) == TX_SUCCESS) handle_command(m, e);
     service_launch_sequence();
@@ -135,6 +138,7 @@ int main(int argc, char **argv) {
     assert(thread_comm_init(&pool) == 0);
     (void)read_outputs; (void)prepare; (void)beat; (void)run_to; (void)tick; (void)relief; (void)pilot;
     board_recovery_bind_owner(recovery_read_outputs, recovery_prepare_outputs, finish);
+    launch_link_init(); assert(thread_comm_bind_launch_stop(launch_stop_locked) == 0);
     boot_outputs(); pilot_port.ODR = 0;
     assert(thread_comm_set_flight_state(state) == 0);
     if (CASE("boot")) { /* First seconds after a reset, the station already sending. */
@@ -336,9 +340,9 @@ def build(cls, harness, stubs=(STUBS,), link=()):
     """Compile harness with the command, heartbeat and Launch functions of this board."""
     telemetry = (ROOT / 'Core/Src/telemetry.c').read_text()
     main = (ROOT / 'Core/Src/main_thread.c').read_text()
-    defines = [line for line in main.splitlines() if line.startswith(('#define LAUNCH_SEQUENCE_PILOT_OPEN_D', '#define LAUNCH_SEQUENCE_IGNITER'))]
-    assert len(defines) == 3
-    parts = [stubs[0], *defines, '#define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS 100U',
+    defines = [line for line in main.splitlines() if line.startswith('#define LAUNCH_SEQUENCE_PILOT_OPEN_D')]
+    assert len(defines) == 2
+    parts = [stubs[0], (ROOT / 'Core/Src/launch_link.c').read_text(), *defines, '#define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS 100U',
              next(line for line in main.splitlines() if line.endswith('LaunchStart;')),
              '#define REFUSED_NO_IGNITER 4U', 'static uint8_t g_launch_stopped;',
              next(line for line in telemetry.splitlines() if line.startswith('#define NETWORK_UTC_FLOOR_MS'))]
@@ -347,10 +351,10 @@ def build(cls, harness, stubs=(STUBS,), link=()):
         'Valve_Command_handler', 'Heartbeat_handler', 'control_packet_handler')]
     parts += [*stubs[1:], 'static void apply_automatic_valve(uint8_t command);']
     parts += [function(main, n) for n in (
-        'ms_to_ticks', 'start_launch_sequence_locked', 'send_igniter_command', 'start_launch_sequence', 'service_launch_sequence_request',
+        'ms_to_ticks', 'launch_stop_locked', 'start_launch_sequence_locked', 'start_launch_sequence', 'service_launch_sequence_request',
         'service_launch_sequence_locked', 'service_launch_sequence', 'apply_automatic_valve',
         'apply_manual_valve_locked', 'service_link_refusals', 'handle_command')]
-    test_link_loss.build(cls, harness, '\n' + '\n'.join(parts), link)
+    test_link_loss.build(cls, harness.replace('ACTUATOR_PEER', PEER), '\n' + '\n'.join(parts), (str(ROOT / 'Core/Src/launch_exchange.c'), *link))
 
 
 class PilotRefusalTests(unittest.TestCase):

@@ -1,7 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-typedef enum { LINK_HEARTBEAT, LINK_COMMAND, LINK_ABORT, LINK_IGNITER } LinkType;
+typedef enum { LINK_HEARTBEAT, LINK_COMMAND, LINK_ABORT, LINK_EXCHANGE } LinkType;
 typedef struct {
     LinkType type; const char *sender; size_t sender_len; const uint8_t *payload; size_t payload_len;
     uint64_t timestamp; uint16_t time_epoch;
@@ -29,4 +29,7 @@ int link_board_stamp_age(uint16_t epoch, uint64_t unix_ms, uint8_t *kind, int64_
 /* Whether the board follows a time source; see launch_clock_valid. */
 int link_board_status(uint8_t *state, uint8_t *reference, uint8_t *holding, uint8_t *reason, uint32_t *sample_ms, uint32_t *step_ms);
 int link_board_time(uint64_t *unix_ms, uint16_t *epoch);
-int link_board_igniter(uint8_t command, uint64_t unix_ms);
+/* The launch exchange of LINK_VALVE or LINK_ACTUATOR, with that router's time. */
+int link_exchange_pending(int board, uint64_t *ids, int size);
+void link_exchange_complete(int board, uint64_t id);
+int link_exchange_send(int board, const uint8_t *payload, size_t len);

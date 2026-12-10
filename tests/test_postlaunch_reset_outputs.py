@@ -34,7 +34,7 @@ static struct {uint32_t BKP26R, BKP27R, BKP28R, BKP29R, BKP30R, BKP31R;} tamp;
 HARNESS = r"""
 typedef unsigned long ULONG;
 static uint8_t g_pilot_valve_state, g_no_servo_open_state, g_nitrous_servo_open_state;
-static uint8_t g_outputs_initialized, g_launch_sequence_active, g_launch_sequence_actuator_started;
+static uint8_t g_outputs_initialized, g_launch_sequence_active;
 static uint8_t g_launch_sequence_pilot_opened;
 static uint32_t g_launch_sequence_pilot_open_ticks, g_sim_pilot_valve_state;
 static int pilot_solenoid;
@@ -59,6 +59,9 @@ static int thread_comm_bind_manual_stop_apply(void (*apply)(void)) {
   if (board_abort_latch_is_set()) apply();
   return 0;
 }
+static void launch_link_init(void) {}
+static void launch_stop_locked(void) {}
+static int thread_comm_bind_launch_stop(void (*stop)(void)) { (void)stop; return 0; }
 /*ACTUAL_HELPERS*/
 static void boot(ULONG initial_input) /*ACTUAL_PROLOGUE*/
 static void loop_guard(void) { /*ACTUAL_GUARD*/ }

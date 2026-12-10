@@ -33,6 +33,7 @@ static int publish_umbilical_status(unsigned cmd,unsigned value){(void)cmd;(void
 static uint8_t overpressure_refused(thread_comm_msg_t cmd){(void)cmd;return 0;}
 static void vent_operator_command(void){}
 ACTUAL_CONSUMER
+#include "ACTUATOR_BOARD"
 static unsigned recoveries;
 static void recover_then_launch(void){
  BoardRecoverySnapshot snapshot;assert(board_recovery_snapshot(&snapshot)==0);
@@ -40,7 +41,7 @@ static void recover_then_launch(void){
  assert(board_recovery_begin_prepare(0,snapshot.abort_epoch)==0);
  assert(board_recovery_apply_safe(0,snapshot.abort_epoch,&snapshot)==-14);
  board_recovery_execute_owned();assert(!thread_comm_get_abort());
- assert(thread_comm_request_network_launch_original_at(10000,"GS",2U,10000U,launch_monotonic_tick(),launch_monotonic_tick)==TX_SUCCESS);
+ assert(confirmed_launch(thread_comm_request_network_launch_original_at(10000,"GS",2U,10000U,launch_monotonic_tick(),launch_monotonic_tick),10000)==TX_SUCCESS);
  assert(board_launch_latch_is_set());recoveries++;
 }
 static UINT paused_manual_abort(void){UINT result=thread_comm_request_manual_abort();assert(result==TX_SUCCESS);recover_then_launch();return result;}
@@ -95,6 +96,7 @@ int main(int argc,char**argv){
 '''
   control=(ROOT/'Core/Src/main_thread.c').read_text();telemetry=(ROOT/'Core/Src/telemetry.c').read_text();safety=(ROOT/'Core/Src/safety_thread.c').read_text()
   code='#include <assert.h>\nstatic void main_thread_force_outputs_safe_off(void){assert(0 && "unexpected store inhibition in healthy Abort fixture");}\n'+code
+  code=code.replace('ACTUATOR_BOARD',str(ROOT/'tests/fixtures/launch_exchange/actuator_board.inc'))
   for key,value in [('ACTUAL_CONSUMER',function(control,'handle_command')),('ACTUAL_MANUAL',function(telemetry,'Abort_handler')),('ACTUAL_TYPED',function(telemetry,'launch_monotonic_tick')+'\nstatic bool launch_clock_valid(const SedsPacketView*p){(void)p;return true;}\n'+function(telemetry,'admit_timed_launch')+'\n'+function(telemetry,'network_admission_result')+'\n'+function(telemetry,'Valve_Command_handler')),('ACTUAL_SAFETY',function(safety,'safety_request_abort'))]:code=code.replace(key,value)
   with tempfile.TemporaryDirectory(prefix='abort-owner-notification-')as tmp:
    p=Path(tmp);(p/'tx_api.h').write_text(tx);(p/'test.c').write_text(code);binary=p/'test'

@@ -207,10 +207,11 @@ is deliberately not sampled.
 | Valve output state | `UMBILICAL_STATUS` (Ordered, 200) | Immediately after every output change or refused command. All four are published every 500 ms, or every 500 ms while aborted. Pending reports retry every 100 ms. During Launch the pilot is reported every 100 ms | `[cmd_id, 0/1]`. IDs: 0 pilot, 1 normally-open (vent), 2 dump, 6 Launch sequence. The state is **read back from registers** (servo CCR, solenoid ODR) under the state owner, never cached (`main_thread.c:561-601`, `status_report_retry.h:20-45`). Stamped with router network time and deferred until it is known (`telemetry.c:1046-1102`) | `main_thread.c:30,34-37,82-109,471-486` |
 | Overpressure reports | `WARNING` (Unordered, 0) | On each trip, fault or acknowledgement. Re-announced every 1 s while latched. Retried every 50 ms | `Valve Board overpressure <stage>, limit <psi> psi: <psi> psi, supply closes and abort sent to Actuator Board [<code><trip>]`; limit and commands only for R, P and A, commands only once they are queued (`overpressure.c:217-243`) | `main_thread.c:310-354` |
 | Auto-vent reports | `WARNING` | On state change, and every 5 s while counting or vented | `vent_countdown_format_report` | `vent_countdown.h:44-46`, `main_thread.c:542-550` |
-| Pilot open or Launch refused, Launch stopped without a confirmed igniter command | `WARNING` | Once per refused press, with a Pilot `UMBILICAL_STATUS`. Retried every 50 ms | `Valve Board refused Pilot open: ...`, `Valve Board refused Launch: ...`, `Valve Board stopped Launch: ...` | `main_thread.c` `service_link_refusals` |
+| Pilot open or Launch refused, Launch stopped without the Actuator Board's confirmation | `WARNING` | Once per refused press, with a Pilot `UMBILICAL_STATUS`. Retried every 50 ms | `Valve Board refused Pilot open: ...`, `Valve Board refused Launch: ...`, `Valve Board stopped Launch: ...` | `main_thread.c` `service_link_refusals` |
 | Automatic abort | `ABORT` string (Unordered, 0) | Once per abort epoch, retried at most 1/s | `SEDS_AUTO_ABORT_V1:<reason>` | `telemetry_thread.c:50-89` |
 | Manual abort echo | `ABORT` | On a received `VALVE_COMMAND` 7 | `Valve board abort command` | `telemetry.c:274-279,333-340` |
-| Launch | `FLIGHT_STATE` (Ordered, 16) = LAUNCH and `ACTUATOR_COMMAND` 14 (Ordered, 200) | Once, when the Launch is accepted, stamped at the command's network time | – | `main_thread.c:203-222` |
+| Launch | `FLIGHT_STATE` (Ordered, 16) = LAUNCH | Once, when the sequence starts, stamped at the command's network time | – | `main_thread.c` `start_launch_sequence` |
+| Launch confirmation | `LAUNCH_EXCHANGE` (Unordered, 200) to the Actuator Board | Every 100 ms from the accepted Launch until Pilot opens, or until a cancel is answered | 24 bytes, `launch_exchange.h` | `launch_network.c` |
 | Supply close / AB abort | `ACTUATOR_COMMAND` 12 \| 0x80, 13 \| 0x80, 16 \| 0x80 | On an overpressure relief trip (12 and 13 only, without 16, on an untrusted `[U]` reading). Retried every main-loop pass until accepted. Addressed to the Actuator Board only, so that a missing station cannot hold the later ones back (Ordered type) | – | `main_thread.c:317-333,378` |
 | Health | `BOARD_HEALTH` (Off, 0) | 5 s | uptime, watchdog flags, allocator counters, CAN RX drops, die temperature | `board_health.c:19-56` |
 
@@ -254,7 +255,8 @@ sequenceDiagram
   The Data Acquisition thread runs one priority level lower, so an LTC2990
   I2C wait no longer delays it (§5, item 2).
 - Launch timeline: the pilot solenoid opens 10 000 ms after the accepted
-  Launch deadline and closes after 1500 ms (`main_thread.c:31-33,231-276`).
+  Launch stamp and closes after 1500 ms, only if the Actuator Board confirmed
+  (`main_thread.c` `service_launch_sequence_locked`, `launch_link.c`).
 
 ### 3.4 Safety logic
 
@@ -262,14 +264,14 @@ sequenceDiagram
 |---|---|---|---|
 | Overpressure relief | psi ≥ 850 sustained → open dump and vent, send N2/N2O close and AB abort | Every counted sample must be over the threshold for 250 ms of acquisition time (≈ 13 samples at 50 Hz). A gap > 250 ms restarts the timer | `overpressure.h:258-273`, `overpressure.c:23-33,96-102` |
 | Overpressure abort | psi ≥ 950 sustained → relief, plus pilot open for 3000 ms, then pilot close and abort | as above, + 3000 ms | `overpressure.c:115-140` |
-| After Launch | a trip only reports (`[L...]`); no valve moves | – | `overpressure.c:120-123`, `main_thread.c:371` |
+| After a confirmed Launch | a trip only reports (`[L...]`); no valve moves | – | `overpressure.c:120-123`, `main_thread.c:371` |
 | Plausibility | a step > 150 psi per 20 ms (7500 psi/s) is a fault and resets the trip timers. Readings count again after 1000 ms without such a step | – | `overpressure.h:267-273` |
 | Trust | a reading trips only while trusted; while untrusted (incl. floating) nothing automatic acts on the pressure. Lost on the first reading after boot/settle and on any invalid, stale or implausible sample. Judged on a 250 ms low-pass trend (the PT has 20 psi noise). Earned by (A) trend ≥ 750 psi and stable 3000 ms (no implausible step, trend never > 30 psi below its window high), (B) trend ≤ 30 psi, or (C) trend < 750 psi unless the first reading after boot/settle was > 950 psi. The earning reading restarts the 250 ms sustain. Untrusted ≥ 850 psi for 250 ms → N2/N2O close (before Launch) and a `[U]` warning only: not an abort | 3000 ms + 250 ms | `overpressure.h`, `overpressure.c` (`trusted`) |
 | Invalid / stale | raw ≥ 3103 or ≥ 4095, NaN or out of range → `F` fault. No valid sample for 2000 ms → `S` fault | 2000 ms | `overpressure.c:10-21,107-113` |
 | Acknowledge | cmd 16. Accepted only when no pilot window is running, a fresh sample exists and psi < 850. No valve moves | – | `overpressure.c:159-172` |
-| Heartbeat abort | no GS heartbeat for 10 s before Launch. Not in the overpressure main-valve window. At Startup/Idle, and before a first heartbeat, only with Vent or Dump closed or Pilot open | checked every 10 ms | `safety_thread.c` `safety_check_heartbeat`, `thread_comm.c` `link_loss_armed_locked` |
+| Heartbeat abort | no GS heartbeat for 10 s before a confirmed Launch. Not in the overpressure main-valve window. At Startup/Idle, and before a first heartbeat, only with Vent or Dump closed or Pilot open | checked every 10 ms | `safety_thread.c` `safety_check_heartbeat`, `thread_comm.c` `link_loss_armed_locked` |
 | Late manual Pilot open | refused from boot or 1.5 s without a GS heartbeat until heartbeats arrived for 1 s; then refused when stamped no later than the newest of them. Not when stamped after an accepted Launch. Nothing else is refused | checked at admission | `thread_comm.c` `pilot_open_refused_locked` (`safety-abort-reporting.md`) |
-| Continuity abort | pin not `SET` for 4 consecutive samples → abort in Startup < state < Launch | 4 samples 10 ms apart: confirmed 30–40 ms after the break (`continuity_debounce.h`) | `safety_thread.c:83-102`, `thread_comm.c:835-843` |
+| Continuity abort | pin not `SET` for 4 consecutive samples → abort above Startup until a Launch is confirmed | 4 samples 10 ms apart: confirmed 30–40 ms after the break (`continuity_debounce.h`) | `safety_thread.c:83-102`, `thread_comm.c:835-843` |
 | Post-Launch auto-vent | link loss or a continuity break starts a countdown. The vent fires at max(start + 150 s, Launch + 60 s) | link loss is detected after 5 s | `vent_countdown.h:40-46` |
 | Abort safe state | vent open, dump open, pilot off. Statuses every 500 ms | – | `main_thread.c:168-187,461-486` |
 

@@ -15,6 +15,7 @@
 #include "servo_driver.h"
 #include "overpressure.h"
 #include "vent_countdown.h"
+#include "launch_link.h"
 #include "telemetry_event_clock.h"
 #include <stdbool.h>
 
@@ -33,8 +34,6 @@ TX_THREAD main_thread;
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS 10000U
 _Static_assert(THREAD_COMM_LAUNCH_EFFECT_DELAY_MS == LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS,"Launch timeline delay drift");
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DURATION_MS 1500U
-/* The Actuator Board refuses the igniter command 5 s after the Launch stamp. */
-#define LAUNCH_SEQUENCE_IGNITER_SEND_MS 4500U
 #define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS \
     ((TX_TIMER_TICKS_PER_SECOND >= 10U) ? (TX_TIMER_TICKS_PER_SECOND / 10U) : 1U)
 #define MAIN_THREAD_MAX_COMMANDS_PER_TICK 4U
@@ -49,7 +48,6 @@ static uint8_t g_nitrous_servo_open_state = 0U;
 static uint8_t g_launch_sequence_active = 0U;
 static uint32_t g_launch_manual_epoch;
 static thread_comm_launch_owner_t g_launch_owner;
-static uint8_t g_launch_sequence_actuator_started = 0U;
 static uint8_t g_launch_sequence_pilot_opened = 0U;
 static uint8_t g_launch_sequence_completed = 0U;
 static volatile uint8_t g_outputs_initialized = 0U;
@@ -162,17 +160,25 @@ static uint8_t post_launch_reset_hold(void)
 /* Called under actual shared state owner. Register-only/driver bounded writes. */
 static void manual_stop_apply_locked(void)
 {
-    g_launch_sequence_active=0U;g_launch_sequence_actuator_started=0U;
+    g_launch_sequence_active=0U;
     g_launch_sequence_pilot_opened=0U;g_launch_sequence_pilot_open_ticks=0U;
     no_servo_open();dump_servo_open();solenoidOff(&pilot_solenoid);
     g_no_servo_open_state=g_nitrous_servo_open_state=1U;g_pilot_valve_state=0U;
     g_sim_pilot_valve_state=0U;
 }
 
+/* The launch did not go through. Called under the shared state owner. Vent and Dump stay. */
+static uint8_t g_launch_stopped; /* Reported by service_link_refusals. */
+static void launch_stop_locked(void)
+{
+    if(g_launch_sequence_pilot_opened){solenoidOff(&pilot_solenoid);g_pilot_valve_state=g_sim_pilot_valve_state=0U;}
+    g_launch_sequence_active=0U;g_launch_sequence_pilot_opened=0U;g_launch_sequence_pilot_open_ticks=0U;
+    g_launch_stopped=1U;
+}
+
 static void main_thread_force_outputs_safe_off(void)
 {
     g_launch_sequence_active = 0U;
-    g_launch_sequence_actuator_started = 0U;
     g_launch_sequence_pilot_opened = 0U;
     g_launch_sequence_pilot_open_ticks = 0U;
 
@@ -195,7 +201,6 @@ static void start_launch_sequence_locked(void*context){
  LaunchStart*q=context;if(g_launch_sequence_active)return;
  g_launch_manual_epoch=q->epoch;
     g_launch_sequence_active = 1U;
-    g_launch_sequence_actuator_started = 0U;
     g_launch_sequence_pilot_opened = 0U;
     g_launch_sequence_completed = 0U;
     g_launch_sequence_start_ticks=q->now;
@@ -203,19 +208,6 @@ static void start_launch_sequence_locked(void*context){
     g_launch_sequence_last_pilot_status_ticks = 0U;
     g_launch_sequence_start_count++;
  q->started=1U;
-}
-/* Pilot opens only after the igniter command was queued; until then it is tried on
- * every pass of the control thread. */
-static void send_igniter_command(void)
-{
-#ifdef TELEMETRY_ENABLED
-    const uint64_t launch_timestamp_ms=telemetry_stamp_network_ms(g_launch_owner.source_utc);
-    if(launch_timestamp_ms!=0ULL&&
-       telemetry_send_actuator_command_at(CMD_IGNITER_SEQUENCE,launch_timestamp_ms)==SEDS_OK)
-        g_launch_sequence_actuator_started=1U;
-#else
-    g_launch_sequence_actuator_started=1U;
-#endif
 }
 static void start_launch_sequence(thread_comm_launch_owner_t owner)
 {
@@ -233,7 +225,6 @@ static void start_launch_sequence(thread_comm_launch_owner_t owner)
         (void)telemetry_publish_flight_state_at(VALVE_FLIGHT_STATE_LAUNCH,launch_timestamp_ms);
     /* Source-zero is a local fixture boundary, never a renewed network UTC. */
 #endif
-    send_igniter_command();
     (void)publish_umbilical_status(CMD_SEQUENCE,1U);
 }
 static void service_launch_sequence_request(void)
@@ -257,22 +248,15 @@ static void service_launch_sequence_locked(void*context)
     const ULONG elapsed = (uint32_t)now - ((uint32_t)g_launch_sequence_start_ticks-(uint32_t)ms_to_ticks(LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS));
     g_launch_sequence_service_count++;
     g_launch_sequence_last_elapsed_ticks = elapsed;
-    if (g_launch_sequence_actuator_started == 0U)
-    {
-        if (elapsed >= ms_to_ticks(LAUNCH_SEQUENCE_IGNITER_SEND_MS) && elapsed < UINT32_C(0x80000000))
-        {
-            g_launch_sequence_active = 0U;
-            *events|=6U;
-        }
-        return;
-    }
     const ULONG pilot_open_duration_ticks =
         ms_to_ticks(LAUNCH_SEQUENCE_PILOT_OPEN_DURATION_MS);
 
-    if ((g_launch_sequence_pilot_opened == 0U) && ((uint32_t)((uint32_t)now-(uint32_t)g_launch_sequence_start_ticks)<UINT32_C(0x80000000)))
+    /* Only while the Actuator Board holds its sequence, as far as this board knows. */
+    if ((g_launch_sequence_pilot_opened == 0U) && launch_link_pilot_due_locked((uint32_t)now))
     {
         g_launch_sequence_pilot_attempt_count++;
         apply_automatic_valve(CMD_PILOT_OPEN);*events|=1U;
+        launch_link_pilot_opened_locked();
         g_launch_sequence_pilot_opened = 1U;
         g_launch_sequence_pilot_open_ticks = now;
         g_launch_sequence_last_pilot_status_ticks = now;
@@ -299,15 +283,12 @@ static void service_launch_sequence_locked(void*context)
         *events|=2U;
     }
 }
-static uint8_t g_launch_stopped; /* Reported by service_link_refusals. */
 static void service_launch_sequence(void){
  uint8_t events=0U;
- if(g_launch_sequence_active&&!g_launch_sequence_actuator_started)send_igniter_command();
  (void)thread_comm_launch_effect_owned(&g_launch_owner,service_launch_sequence_locked,&events);
  if(!g_launch_sequence_active)thread_comm_launch_complete_owned(&g_launch_owner);
  if(events&1U)(void)publish_umbilical_status(CMD_PILOT_OPEN,g_pilot_valve_state);
  if(events&2U)(void)publish_umbilical_status(CMD_SEQUENCE,g_launch_sequence_active);
- if(events&4U)g_launch_stopped=1U;
 }
 
 /* No SDK/status publication while the shared launch-state mutex is held. */
@@ -453,7 +434,8 @@ static void service_overpressure(void){
          * overpressure event to operators. */
         if(ack!=OVERPRESSURE_ACK_NOT_LATCHED)g_overpressure_pending|=1U;
     }
-    const uint8_t burn=g_launch_sequence_active!=0U||thread_comm_overpressure_excluded()!=0U;
+    /* Not the sequence: it may still wait for the Actuator Board. */
+    const uint8_t burn=thread_comm_overpressure_excluded();
     const uint32_t act=overpressure_step(&g_overpressure,&sample,now_ms,burn);
     if(act&OVERPRESSURE_ACT_RELIEF){
         /* Dump and vent are the Abort safe state, so this also runs latched. */
@@ -518,7 +500,7 @@ static void service_link_refusals(void){
     if((pending&THREAD_COMM_REFUSED_LAUNCH)&&log_telemetry_string_asynchronous(SEDS_DT_WARNING,
         "Valve Board refused Launch: pressed before the connection came back. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~THREAD_COMM_REFUSED_LAUNCH;
     if((pending&REFUSED_NO_IGNITER)&&log_telemetry_string_asynchronous(SEDS_DT_WARNING,
-        "Valve Board stopped Launch: igniter command not confirmed as sent, Pilot stays closed. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~REFUSED_NO_IGNITER;
+        "Valve Board stopped Launch: not confirmed by the Actuator Board, Pilot stays closed. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~REFUSED_NO_IGNITER;
 #endif
 }
 static void vent_operator_command(void);
@@ -729,7 +711,6 @@ static void recovery_finish_owner(void)
     g_aborted = 0U;
     g_sim_valve_aborted = 0U;
     g_launch_sequence_active = 0U;
-    g_launch_sequence_actuator_started = 0U;
     g_launch_sequence_pilot_opened = 0U;
     g_launch_sequence_completed = 0U;
     g_launch_sequence_pilot_open_ticks = 0U;
@@ -748,6 +729,8 @@ void main_thread_entry(ULONG initial_input)
     (void)initial_input;
 
     (void)thread_comm_bind_manual_stop_apply(manual_stop_apply_locked);
+    launch_link_init();
+    (void)thread_comm_bind_launch_stop(launch_stop_locked);
     // Initialize pilot valve solenoid
     solenoidInit(&pilot_solenoid);
     

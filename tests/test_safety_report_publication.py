@@ -16,7 +16,7 @@ class SafetyPublicationTests(unittest.TestCase):
   fixtures=ROOT/'tests/fixtures/safety_report_publication';cls.exe=p/'test';cls.image=p/'nvm.bin'
   production=(ROOT/'Core/Src/telemetry_thread.c').read_text()
   reporter=re.search(r'static void telemetry_report_safety_abort\(void\)\s*\{.*?\n\}',production,re.S).group()
-  (p/'harness.c').write_text((fixtures/'harness.c').read_text().replace('ACTUAL_REPORTER',reporter))
+  (p/'harness.c').write_text((fixtures/'harness.c').read_text().replace('ACTUAL_REPORTER',reporter).replace('ACTUATOR_BOARD',(ROOT/'tests/fixtures/launch_exchange/actuator_board.inc').read_text()))
   modules=['board_abort_latch.c','thread_comm.c','board_recovery_wire.c','board_recovery_boot.c','board_recovery_transport.c','flight_state_cache.c','persistent_store.c','board_bootstrap_storage.c','bootstrap_marker.c']
   ab=board_name(ROOT)==ACTUATOR_BOARD
   if ab:modules+=['fill_settings.c','fill_motion_status.c']

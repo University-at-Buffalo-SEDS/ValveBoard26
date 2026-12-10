@@ -206,6 +206,7 @@ ACTUAL_REPORTER
 static void*publisher(void*unused){(void)unused;telemetry_report_safety_abort();return NULL;}
 static pthread_t begin_publisher(void){pthread_t t;publisher_entered=false;publisher_release=false;assert(!pthread_create(&t,NULL,publisher,NULL));assert(!pthread_mutex_lock(&publication));while(!publisher_entered)assert(!pthread_cond_wait(&changed,&publication));assert(!pthread_mutex_unlock(&publication));return t;}
 static void end_publisher(pthread_t t){assert(!pthread_mutex_lock(&publication));publisher_release=true;assert(!pthread_cond_broadcast(&changed));assert(!pthread_mutex_unlock(&publication));assert(!pthread_join(t,NULL));}
+ACTUATOR_BOARD
 int main(int argc,char**argv){
  assert(argc>=3);scenario=argv[1];image_path=argv[2];
  bool reboot=!strcmp(scenario,"reboot");
@@ -330,7 +331,8 @@ int main(int argc,char**argv){
   thread_comm_safety_report_finish(b.lease,1);assert(!thread_comm_safety_report_claim(&c));
   puts("PASS stale completion cannot release or consume newer same-cause publication lease");return 0;
  }
- assert(thread_comm_set_flight_state(7)==TX_SUCCESS&&board_launch_latch_is_set());
+ assert(thread_comm_set_flight_state(7)==TX_SUCCESS&&!board_launch_latch_is_set());
+ assert(confirmed_launch(thread_comm_request_launch_sequence(11000),11000)==TX_SUCCESS&&board_launch_latch_is_set());
  ticks=3000;telemetry_report_safety_abort();assert(enqueue_calls==1&&retained==1);
  assert(!memcmp(&first,(const void*)&g_safety_first_abort,sizeof first));
  puts("PASS two-thread held publisher keeps recovery Pending/Launch refused; after release actual recovery completes; no obsolete enqueue after Launch");return 0;

@@ -18,8 +18,9 @@ within 10 s aborts nothing.
   reads about 0 psi.
 - Not during the overpressure main-valve window: that ends in its own Abort
   after 3 s and is not cut short. A recovery (Reset, Resync) ends the window too.
-- Never once Launch is accepted, also when the 10 s were already running; the
-  post-Launch auto-vent has its own rule.
+- Never once the Actuator Board has confirmed a Launch (below), also when the 10 s
+  were already running; the post-Launch auto-vent has its own rule. The flight state
+  Launch alone switches no automatic Abort off.
 
 A manual Pilot open sent before or during a loss of the link (no heartbeat for
 1.5 s) is refused when it arrives late, so Pilot does not open by itself when the
@@ -52,22 +53,47 @@ one of these copies, Pilot still opens 10 s after the stamp and the igniter come
 5 s after it.
 
 - If no copy is admitted within 5 s of the first, the Launch is refused for good.
-  No sequence starts and no igniter command goes to the Actuator Board. Once per
+  No sequence starts and nothing goes to the Actuator Board. Once per
   press the board sends the `WARNING` `Valve Board refused Launch: pressed before
   the connection came back. Treat the motor as live. Press ABORT, then Reset all
   boards.`
-- Pilot opens only if the igniter command to the Actuator Board was queued. It is
-  tried until 4.5 s after the stamp. Then the sequence ends with Pilot closed and the
-  `WARNING` `Valve Board stopped Launch: igniter command not confirmed as sent, Pilot
-  stays closed. Treat the motor as live. ...` A failed attempt may have been queued all
-  the same: the igniter can still come on.
 - The station does not undo its countdown for a refused Launch. A second press
   of Launch is not sent.
-- Not covered: a Launch up to 5 s old still passes after a short loss. The board
-  does not know whether the Actuator Board received or accepted the igniter
-  command; Pilot opens without that.
+- Not covered: a Launch up to 5 s old still passes after a short loss.
 
-A continuity break aborts at once (4 samples, 30-40 ms) from Idle to Launch.
+## Launch confirmation between the two boards
+
+The Valve Board and the Actuator Board agree on a Launch before anything fires
+(`LAUNCH_EXCHANGE`, 24 bytes, `launch_exchange.h`; the same file on both boards).
+Messages repeat every 100 ms with fresh times.
+
+| Message | From | Content |
+|---|---|---|
+| COMMAND | Valve Board | this Launch, igniter in x ms |
+| ACCEPTED | Actuator Board | accepted and igniter in y ms, or refused with a reason |
+| CONFIRM | Valve Board | repeated until Pilot is due |
+| CONFIRMED | Actuator Board | its state: armed, or why not |
+| CANCEL, CANCELLED | either | repeated until the other board answers |
+
+- Pilot opens only if the Actuator Board said "armed". Silence after that changes
+  nothing; a stop or a restart it reports keeps Pilot closed.
+- "Armed" sets the launch latch, which switches the automatic Aborts and the
+  overpressure relief off until a reset. Without it both stay on, also while the
+  station is in flight state Launch.
+- The igniter time at the Actuator Board is late by the delay of the message. Above
+  500 ms for the way there and back this board asks again, so the igniter leads Pilot
+  by at least 4.5 s, less the oscillator error.
+- No "accepted" before the igniter is due, no "armed" before Pilot is due, or only
+  answers above 500 ms: the Launch ends, Pilot stays closed, and a CANCEL goes to the
+  Actuator Board until it answers. The `WARNING` is `Valve Board stopped Launch: not
+  confirmed by the Actuator Board, Pilot stays closed. Treat the motor as live. ...`
+- The overpressure relief ends a Launch that is not confirmed yet, so the igniter and
+  Pilot do not follow with Vent and Dump open.
+- Not covered: the Actuator Board can be armed and cut off at the same time. Its
+  igniter then comes on although this board stopped the Launch.
+
+A continuity break aborts at once (4 samples, 30-40 ms) above Startup until a Launch
+is confirmed.
 
 The first local safety cause is retained in `g_safety_first_abort`.
 The telemetry thread submits that cause as the existing reliable ABORT data

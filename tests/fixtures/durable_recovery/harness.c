@@ -166,6 +166,7 @@ static void packet_body(uint8_t*p,const BoardRecoveryRequest*r){memset(p,0,32);p
 
 static uint8_t stop_owner(void){assert(main_owner&&state_mutex->locked);owner_stopped=true;return 1;}
 static void launch_noop(void*context){(void)context;}
+#include "../launch_exchange/actuator_board.inc"
 static void main_service(void){main_owner=true;for(unsigned drain=0;drain<3;drain++){thread_comm_service_board_recovery();board_bootstrap_storage_service();}main_owner=false;}
 static uint64_t get64(const uint8_t*p){uint64_t value=0;for(unsigned i=0;i<8;i++)value|=(uint64_t)p[i]<<(8*i);return value;}
 static void send_req(SedsRouter*r,BoardRecoveryRequest*q,uint64_t time){uint8_t body[32];packet_body(body,q);request(r,body,time);}
@@ -247,7 +248,7 @@ int main(int argc,char**argv){
    * to this board's own prior QUERY: a different issuer session or the
    * query's own nonce is refused and the launch keeps running; the bound
    * request stops it and returns the board to Idle with no Abort. */
-  assert(thread_comm_request_launch_sequence(10000)==TX_SUCCESS);
+  assert(confirmed_launch(thread_comm_request_launch_sequence(10000),10000)==TX_SUCCESS);
   thread_comm_launch_owner_t owner;assert(thread_comm_take_accepted_launch(&owner));assert(thread_comm_launch_begin_owned(&owner,launch_noop,0));
   assert(thread_comm_get_flight_state()==7&&!thread_comm_get_abort());
   BoardRecoveryRequest lq={.operation=0,.nonce=3,.issuer_session=77};now=10001;query_req(r,&lq,10001);

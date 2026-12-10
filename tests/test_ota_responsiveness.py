@@ -17,7 +17,7 @@ class OtaResponsiveness(unittest.TestCase):
  @classmethod
  def tearDownClass(cls):cls.tmp.cleanup()
  def test_actual_pending_reply_cleanup_epoch_and_reset_owners(self):
-  for case in ['foreign','busy_stop','payload_reply','terminal_busy','cleanup_failure','aba','armed','restore','launch_after_finish','reset_aba','safe_reset','recovery_after_launch','bounds','terminal_request','terminal_reply','generation_exhaustion','reset_release','physical_release','init_release','cleanup_release','boot_release','boot_fault','cleanup_readback','cleanup_commit_lost','cleanup_exhausted','cleanup_nondelta']:
+  for case in ['foreign','busy_stop','payload_reply','terminal_busy','cleanup_failure','aba','armed','restore','launch_after_finish','waiting_launch_after_finish','reset_aba','safe_reset','recovery_after_launch','bounds','terminal_request','terminal_reply','generation_exhaustion','reset_release','physical_release','init_release','cleanup_release','boot_release','boot_fault','cleanup_readback','cleanup_commit_lost','cleanup_exhausted','cleanup_nondelta']:
    with self.subTest(case=case):subprocess.run([str(self.work/'native/runtime/test'),case],check=True,env=self.env,timeout=10)
  def test_actual_launchcore_abort_commit_failure_is_not_success(self):
   for case in ['old_write','old_read','new_write','new_read','positive']:

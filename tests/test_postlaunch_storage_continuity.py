@@ -13,10 +13,11 @@ def literal(path,name):
  tree=ast.parse(path.read_text())
  return next(n.value.value for n in tree.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name)and t.id==name for t in n.targets))
 def prefix():
- harness=literal(BASE/'tests/test_verified_launch_latch.py','HARNESS').split('static UINT launch_request(void)')[0]
+ harness=literal(BASE/'tests/test_verified_launch_latch.py','HARNESS').split('#ifdef VB\n#include "ACTUATOR_BOARD"')[0]
  harness=harness.replace('bool persistent_store_controls_ready(void){return true;}','static bool storage_ready=true;bool persistent_store_controls_ready(void){return storage_ready;}')
  harness=harness.replace('bool persistent_store_recovery_ready(void){return true;}','bool persistent_store_recovery_ready(void){return storage_ready;}')
- return harness.replace('ACTUAL_OWNER','')+'\nstatic uint32_t sampled_launch_tick(void){return 0U;}\nUINT fixture_timed_launch(uint64_t original,const char*sender,uint32_t length){return thread_comm_request_network_launch_original_at(original,sender,length,10000U,0U,sampled_launch_tick);}\n'
+ # Every accepted launch is confirmed by the Actuator Board at once.
+ return harness.replace('ACTUAL_OWNER','')+'\n#include "'+str(ROOT/'tests/fixtures/launch_exchange/actuator_board.inc')+'"\nstatic uint32_t sampled_launch_tick(void){return 0U;}\nUINT fixture_timed_launch(uint64_t original,const char*sender,uint32_t length){return confirmed_launch(thread_comm_request_network_launch_original_at(original,sender,length,10000U,0U,sampled_launch_tick),original);}\n'
 def failure_prefix():
  pre=prefix()
  old='UINT tx_mutex_put(TX_MUTEX*m){assert(m->locked);m->locked=0;return 0;}'
@@ -68,9 +69,8 @@ static thread_comm_launch_owner_t g_launch_owner;
 static int pilot_solenoid;
 #define TX_TIMER_TICKS_PER_SECOND 1000U
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS 10000U
-#define LAUNCH_SEQUENCE_IGNITER_SEND_MS 4500U
-#define SEDS_OK 0
-static uint8_t g_launch_stopped;
+static int launch_link_pilot_due_locked(uint32_t now){return now>=10000U;}
+static void launch_link_pilot_opened_locked(void){}
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DURATION_MS 1500U
 #define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS 100U
 #define MAIN_THREAD_MAX_COMMANDS_PER_TICK 4U
@@ -88,7 +88,7 @@ static void retry_pending_status_reports(void){}
 static void publish_all_umbilical_statuses(void){}
 /* Pressure stays nominal here; tests/test_overpressure.py owns that service. */
 static void service_overpressure(void){}static inline void service_vent_countdown(void){}static inline void vent_boot(void){}static inline void service_link_refusals(void){}
-"""+context+'\n'+'\n'.join(function(main,n)for n in [*(['post_launch_reset_hold'] if 'post_launch_reset_hold(void)' in main else []),'ms_to_ticks','manual_stop_apply_locked','main_thread_force_outputs_safe_off','start_launch_sequence_locked','send_igniter_command','start_launch_sequence','service_launch_sequence_request','apply_automatic_valve','service_launch_sequence_locked','service_launch_sequence'])+r"""
+"""+context+'\n'+'\n'.join(function(main,n)for n in [*(['post_launch_reset_hold'] if 'post_launch_reset_hold(void)' in main else []),'ms_to_ticks','manual_stop_apply_locked','main_thread_force_outputs_safe_off','start_launch_sequence_locked','start_launch_sequence','service_launch_sequence_request','apply_automatic_valve','service_launch_sequence_locked','service_launch_sequence'])+r"""
 static void abort_state(void){manual_stop_apply_locked();g_aborted=1;}
 static void service_abort_state(void){manual_stop_apply_locked();}
 static void handle_command(thread_comm_msg_t message,uint32_t epoch){(void)epoch;assert(message==CMD_ABORT);(void)thread_comm_request_manual_abort();}
@@ -98,7 +98,7 @@ void tx_thread_sleep(ULONG delay){
  if(iterations==1){assert(g_launch_sequence_active&&!thread_comm_get_abort());if(duplicate_running){fail_next_state_release=true;assert(thread_comm_request_network_launch_original(10000,"GS",2)==THREAD_COMM_COMMIT_UNCERTAIN);assert(thread_comm_launch_continuity());}storage_ready=false;test_tamp.BKP28R=test_tamp.BKP29R=0;drop_launch=1;}
  ticks+=1000;
  if(scenario==1&&iterations==11){assert(g_pilot_valve_state&&physical_on==1);assert(thread_comm_request_manual_abort()==TX_SUCCESS);assert(!g_pilot_valve_state&&!thread_comm_launch_continuity());longjmp(done,1);}
- if(iterations==14){assert(g_launch_sequence_completed&&!g_launch_sequence_active&&physical_on==1&&!thread_comm_get_abort());assert(thread_comm_launch_continuity());assert(g_launch_sequence_start_count==1&&peer_sends==1);service_launch_sequence_request();assert(g_launch_sequence_start_count==1);longjmp(done,1);}
+ if(iterations==14){assert(g_launch_sequence_completed&&!g_launch_sequence_active&&physical_on==1&&!thread_comm_get_abort());assert(thread_comm_launch_continuity());assert(g_launch_sequence_start_count==1);service_launch_sequence_request();assert(g_launch_sequence_start_count==1);longjmp(done,1);}
 }
 static void actual_control_loop(void){thread_comm_msg_t msg;uint32_t command_epoch=0;
 """+loop+r"""

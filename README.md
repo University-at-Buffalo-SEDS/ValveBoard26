@@ -83,7 +83,8 @@ GroundStation rules with fixed thresholds (`Core/Inc/overpressure.h`):
   switching glitch lasts tens of milliseconds and never trips.
 - At or above 950 psi PILOT also opens for 3 s; the board then closes PILOT
   and takes its own Abort (`SEDS_AUTO_ABORT_V1:tank overpressure`).
-- From Launch admission, or flight state Launch onward, it only reports.
+- Once the Actuator Board has confirmed a Launch it only reports. A Launch that is
+  not confirmed yet is ended by the relief. The flight state alone changes nothing.
 - A clamped, full-scale or miscalibrated reading is a sensor fault: it is
   reported and never trips. Repeated or stale samples never count.
 - A step of more than 150 psi per 20 ms (7500 psi/s) between readings is not

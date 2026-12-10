@@ -13,6 +13,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+ACTUATOR_BOARD = str(ROOT / "tests/fixtures/launch_exchange/actuator_board.inc")
 
 
 def owner_fixture():
@@ -117,10 +118,11 @@ static uint8_t read_outputs(uint32_t*mask){*mask=outputs;return BOARD_RECOVERY_O
 static uint8_t prepare(uint8_t desired){prepared++;last_desired=desired;if(desired<=1U)outputs=6U;return outputs==6U;}
 static void finish(void){assert(outputs==6U&&prepared==1&&g_thread_comm_flight_state==VALVE_FLIGHT_STATE_LAUNCH&&!abort_latch);finished++;}
 static void begin(void*context){(void)context;}
+#include "ACTUATOR_BOARD"
 int main(void){
  TX_BYTE_POOL pool={0};BoardRecoverySnapshot status;
  assert(thread_comm_init(&pool)==0);board_recovery_bind_owner(read_outputs,prepare,finish);
- assert(thread_comm_request_launch_sequence(10000)==TX_SUCCESS);
+ assert(confirmed_launch(thread_comm_request_launch_sequence(10000),10000)==TX_SUCCESS);
  thread_comm_launch_owner_t owner;assert(thread_comm_take_accepted_launch(&owner));assert(thread_comm_launch_begin_owned(&owner,begin,0));
  assert(g_thread_comm_flight_state==VALVE_FLIGHT_STATE_LAUNCH&&!thread_comm_get_abort());
  assert(board_recovery_snapshot(&status)==0);uint32_t before=status.abort_epoch;
@@ -135,6 +137,7 @@ int main(void){
  return 0;
 }
 """
+        code = code.replace('ACTUATOR_BOARD', ACTUATOR_BOARD)
         self.build_and_run(tx, code)
 
 

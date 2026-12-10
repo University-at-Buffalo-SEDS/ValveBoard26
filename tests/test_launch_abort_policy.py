@@ -128,22 +128,25 @@ static void reboot_cpu(void){
  g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
 }
 static void try_automatic_effect(void){if(thread_comm_request_automatic_abort())claimed_effects++;}
-static void launch_before_claim(void){assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);}
+/* As after a confirmed launch. */
+static void launched(void){board_launch_latch_set();assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);}
+#include "ACTUATOR_BOARD"
+static void launch_before_claim(void){launched();}
 static UINT launch_request(void){LAUNCH_REQUEST}
 int main(void){
  for(unsigned phase=0;phase<256;phase++){
   reset_power();assert(thread_comm_set_flight_state((uint8_t)phase)==TX_SUCCESS);
-  const unsigned allowed=phase>STATE_STARTUP&&phase<STATE_LAUNCH;
+  const unsigned allowed=phase>STATE_STARTUP; /* The flight state alone switches nothing off. */
   try_automatic_effect();assert(claimed_effects==allowed);assert(thread_comm_get_abort()==allowed);
  }
- reset_power();assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ reset_power();launched();
  for(unsigned i=0;i<4;i++){
   assert(thread_comm_set_flight_state(i%2?STATE_ARMED:STATE_IDLE)==TX_SUCCESS);
   try_automatic_effect();assert(!claimed_effects&&!thread_comm_get_abort());
   reboot_cpu();assert(board_launch_latch_is_set());
  }
  /* A managed global Aborted value has no manual emergency provenance. */
- reset_power();assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ reset_power();launched();
  uint8_t managed_state=STATE_ABORTED;
  SedsPacketView managed_pkt={.ty=SEDS_DT_FLIGHT_STATE,.payload=&managed_state,.payload_len=1};
  managed_pkt.ty=SEDS_DT_ABORT;assert(Flight_State_handler(&managed_pkt,0)==SEDS_OK);
@@ -182,7 +185,7 @@ int main(void){
  pkt=(SedsPacketView){.ty=SEDS_DT_VALVE_COMMAND,.payload=marked,.payload_len=1,.timestamp=1234};
  assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
  thread_comm_msg_t received;assert(thread_comm_receive(&received,TX_NO_WAIT)==TX_SUCCESS);CHECK_RECEIVED
- assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ launched();
  assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
  assert(thread_comm_receive(&received,TX_NO_WAIT)!=TX_SUCCESS); /* stale auto no effect */
  marked[0]=AUTO_CMD;assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
@@ -199,7 +202,7 @@ int main(void){
  reset_power();assert(thread_comm_set_flight_state(STATE_ARMED)==TX_SUCCESS);
  marked[0]=AUTO_CMD|THREAD_COMM_AUTOMATIC_TAG;assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
  assert(thread_comm_receive(&received,TX_NO_WAIT)==TX_SUCCESS);
- assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+ launched();
  physical_calls=0;assert(!thread_comm_apply_automatic(received,apply_automatic_valve));assert(!physical_calls);
  /* Same retained tag applies before launch; real callback only runs locked. */
  reset_power();assert(thread_comm_set_flight_state(STATE_ARMED)==TX_SUCCESS);
@@ -216,7 +219,7 @@ int main(void){
   if(supported){
    assert(thread_comm_receive(&received,TX_NO_WAIT)==TX_SUCCESS);
    physical_calls=0;assert(thread_comm_apply_automatic(received,apply_automatic_valve)&&physical_calls);
-   assert(thread_comm_set_flight_state(STATE_LAUNCH)==TX_SUCCESS);
+   launched();
    physical_calls=0;assert(Valve_Command_handler(&pkt,0)==SEDS_OK);
    assert(thread_comm_receive(&received,TX_NO_WAIT)!=TX_SUCCESS&&!physical_calls);
   }
@@ -226,7 +229,7 @@ int main(void){
 '''
         code = re.sub(r'\bSTATE_',state+'_FLIGHT_STATE_',code)
         request = ('thread_comm_msg_t msg={.cmd=1,.timestamp_ms=42};return thread_comm_admit_launch(msg);'
-                   if ab else 'return thread_comm_request_launch_sequence(42);')
+                   if ab else 'return confirmed_launch(thread_comm_request_launch_sequence(42),42);')
         extra = r'''
  reset_power();assert(thread_comm_set_flight_state(ACTUATOR_FLIGHT_STATE_ARMED)==TX_SUCCESS);
  /* Full command queue does not clear an already admitted launch intention. */
@@ -237,6 +240,7 @@ int main(void){
  uint64_t timestamp=0;assert(thread_comm_take_launch_sequence_request(&timestamp)&&timestamp==42);
  assert(!thread_comm_take_launch_sequence_request(&timestamp));
 '''
+        code=code.replace('ACTUATOR_BOARD',str(ROOT/'tests/fixtures/launch_exchange/actuator_board.inc'))
         code=code.replace('LAUNCH_REQUEST',request).replace('EXTRA',extra)
         code=code.replace('AUTO_ALLOWED','raw==9U||raw==10U||raw==12U||raw==13U' if ab else 'raw<=5U')
         code=code.replace('AUTO_CMD','CMD_NITROGEN_CLOSE' if ab else 'CMD_PILOT_CLOSE').replace('BAD_AUTO','CMD_IGNITER_SEQUENCE' if ab else 'CMD_SEQUENCE')

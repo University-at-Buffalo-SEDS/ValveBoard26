@@ -55,6 +55,7 @@ uint8_t board_abort_latch_prepare_recovery(void){abort_latch=1;return !prepare_f
 uint8_t board_abort_latch_is_set(void){return abort_latch;}
 void board_launch_latch_set(void){launch_latch=1;}
 uint8_t board_launch_latch_set_verified(void){board_launch_latch_set();return 1;}
+uint8_t board_launch_latch_clear(void){launch_latch=0;return 1;}
 uint8_t board_launch_latch_is_set(void){return launch_latch;}
 uint8_t board_launch_latch_was_verified(void){return launch_latch;}
 

@@ -13,7 +13,7 @@ class ManagedLaunchMetadataTests(unittest.TestCase):
  def setUpClass(cls):
   cls.tmp=tempfile.TemporaryDirectory(prefix='managed-launch-metadata-');p=Path(cls.tmp.name);cls.exe=p/'test';cls.image=p/'marker.bin';(p/'main.h').write_text(MAIN)
   tree=ast.parse((ROOT/'tests/test_board_recovery_owner.py').read_text());tx=next(n.args[0].value for n in ast.walk(tree)if isinstance(n,ast.Call)and isinstance(n.func,ast.Attribute)and n.func.attr=='write_text'and n.args and isinstance(n.args[0],ast.Constant)and isinstance(n.args[0].value,str)and 'typedef struct{UINT locked;}TX_MUTEX'in n.args[0].value);(p/'tx_api.h').write_text(tx)
-  code=HARNESS.replace('static unsigned drop_launch;','static unsigned drop_launch,dsb_writes;').replace('void test_dsb(void){','void test_dsb(void){dsb_writes++;')
+  code=HARNESS.replace('ACTUATOR_BOARD',str(ROOT/'tests/fixtures/launch_exchange/actuator_board.inc')).replace('static unsigned drop_launch;','static unsigned drop_launch,dsb_writes;').replace('void test_dsb(void){','void test_dsb(void){dsb_writes++;')
   code=code.replace(' board_abort_latch_init();TX_BYTE_POOL',' if(!strcmp(scenario,"warm_metadata")||!strcmp(scenario,"cold_metadata")||!strcmp(scenario,"torn_metadata"))load(argv[2]);\n if(!strcmp(scenario,"cold_metadata"))memset(&test_tamp,0,sizeof test_tamp);\n if(!strcmp(scenario,"torn_metadata"))test_tamp.BKP29R=0;\n board_abort_latch_init();TX_BYTE_POOL')
   marker=' assert(!thread_comm_get_abort());assert(thread_comm_set_flight_state(6)==0);';assert marker in code;code=code.replace(marker,marker+(ROOT/'tests/fixtures/managed_launch_metadata/cases.inc').read_text())
   vb=board_name(ROOT)==VALVE_BOARD

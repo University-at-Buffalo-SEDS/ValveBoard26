@@ -118,6 +118,18 @@ uint8_t board_launch_latch_was_verified(void)
     return launch_verified;
 }
 
+/* The launch did not go through: the automatic aborts are on again. RAM decides at
+ * once; a failed register write is tried again by the caller. */
+uint8_t board_launch_latch_clear(void)
+{
+    launch_latched = launch_verified = 0U;
+    if (!enable_backup_writes()) return 0U;
+    TAMP->BKP28R = 0U;
+    TAMP->BKP29R = 0U;
+    __DSB();
+    return TAMP->BKP28R == 0U && TAMP->BKP29R == 0U;
+}
+
 /* Called only by explicit, authenticated recovery after the control owner has
  * cancelled its sequences, purged stale commands, and verified safe outputs. */
 uint8_t board_abort_latch_clear_for_recovery(void)

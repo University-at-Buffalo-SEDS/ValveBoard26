@@ -4,6 +4,7 @@
 #include "tx_api.h"
 #include "telemetry.h"
 #include "thread_comm.h"
+#include "launch_network.h"
 #include "pressure_sd.h"
 #include "safety_diagnostics.h"
 #include "ota_stream.h"
@@ -110,6 +111,7 @@ void telemetry_thread_entry(ULONG initial_input)
         (void)telemetry_poll_timesync();
         ota_stream_poll();
         (void)process_all_queues_timeout(TELEMETRY_QUEUE_SERVICE_BUDGET_MS);
+        launch_network_service();
         telemetry_report_safety_abort();
         telemetry_push_abort_status();
 

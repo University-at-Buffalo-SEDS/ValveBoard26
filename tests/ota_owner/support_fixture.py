@@ -166,6 +166,7 @@ uint8_t board_abort_latch_prepare_recovery(void){abort_latch=1;return 1;}
 uint8_t board_abort_latch_is_set(void){return abort_latch;}
 void board_launch_latch_set(void){launch_latch=1;}
 uint8_t board_launch_latch_set_verified(void){launch_latch=1;return 1;}
+uint8_t board_launch_latch_clear(void){launch_latch=0;return 1;}
 uint8_t board_launch_latch_is_set(void){return launch_latch;}
 uint8_t board_launch_latch_was_verified(void){return launch_latch;}
 uint8_t board_abort_latch_clear_for_recovery(void){abort_latch=launch_latch=0;return 1;}
@@ -277,7 +278,7 @@ int main(int argc,char**argv){
 #endif
  if(!strcmp(argv[1],"old_stop"))stop_source=499;
  if(!strcmp(argv[1],"fstate_busy"))fstate_busy_case=true;
- if(!strcmp(argv[1],"launch")){assert(thread_comm_set_flight_state(7)==TX_SUCCESS);assert(board_launch_latch_was_verified());}
+ if(!strcmp(argv[1],"launch")){assert(board_launch_latch_set_verified()&&thread_comm_set_flight_state(7)==TX_SUCCESS);}
 #ifdef AB
  if(!strcmp(argv[1],"irq"))inject_timer_irq=true;
 #endif
@@ -350,7 +351,7 @@ def build(board,candidate):
     if board=='ValveBoard26':
         effects='''#include "servo_driver.h"
 #include "solenoid_driver.h"
-static uint8_t g_launch_sequence_active,g_launch_sequence_actuator_started,g_launch_sequence_pilot_opened,g_pilot_valve_state,g_no_servo_open_state,g_nitrous_servo_open_state;
+static uint8_t g_launch_sequence_active,g_launch_sequence_pilot_opened,g_pilot_valve_state,g_no_servo_open_state,g_nitrous_servo_open_state;
 static ULONG g_launch_sequence_pilot_open_ticks;static uint32_t g_sim_pilot_valve_state;
 solenoid_t pilot_solenoid={&io,1,&io,1,NULL,0,5};
 '''+function(main,'manual_stop_apply_locked')+'''
@@ -366,6 +367,8 @@ static uint32_t g_launch_sequence_service_count,g_launch_sequence_pilot_attempt_
 static ULONG g_launch_sequence_start_ticks,g_launch_sequence_last_elapsed_ticks,g_launch_sequence_last_pilot_status_ticks;
 static uint8_t g_launch_sequence_completed;
 static int32_t g_sim_pilot_solenoid_result;
+static int launch_link_pilot_due_locked(uint32_t now){(void)now;return 1;}
+static void launch_link_pilot_opened_locked(void){}
 '''
             effects+='\n'.join(function(main,n)for n in ['ms_to_ticks','apply_automatic_valve','apply_manual_valve_locked','service_launch_sequence_locked'])+'\n'
         extra=[source/'Drivers/Servo/servo_driver.c',source/'Drivers/Solenoid/solenoid_driver.c']

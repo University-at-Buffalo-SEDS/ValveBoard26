@@ -96,6 +96,7 @@ SedsResult flight_state_cache_apply_network_update(const SedsPacketView *packet)
 /* SOURCE_FUNCTION:persist_update */
 /* SOURCE_FUNCTION:network_admission_result */
 /* SOURCE_FUNCTION:Valve_Command_handler */
+void launch_network_handle(const SedsPacketView *packet) { (void)packet; }
 /* SOURCE_FUNCTION:Abort_handler */
 static SedsResult Heartbeat_handler(const SedsPacketView*p,void*u){(void)p;(void)u;return SEDS_OK;}
 /* SOURCE_FUNCTION:control_packet_handler */

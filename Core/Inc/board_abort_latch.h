@@ -21,6 +21,9 @@ uint8_t board_launch_latch_is_set(void);
  * Metadata only: this never replaces fresh physical admission verification. */
 uint8_t board_launch_latch_was_verified(void);
 
+/* Only for a launch that did not go through. False: the registers still hold the mark. */
+uint8_t board_launch_latch_clear(void);
+
 uint8_t board_abort_latch_clear_for_recovery(void);
 
 /* Post-Launch auto-vent marker (vent_countdown.h). Cleared by a new Launch

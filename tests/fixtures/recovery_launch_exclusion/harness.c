@@ -195,7 +195,8 @@ static unsigned audit_terminal_holds,audit_terminal_writes;
 static struct TampFake audit_terminal_backup,audit_interleave_backup;
 static uint32_t audit_tick(void){return (uint32_t)ticks;}
 static void audit_effect(void*p){(void)p;audit_effects++;}
-static UINT audit_accept_launch(void){return thread_comm_request_network_launch_original_at(10002,"GS",2U,10002,(uint32_t)ticks,audit_tick);}
+#include "../launch_exchange/actuator_board.inc"
+static UINT audit_accept_launch(void){return confirmed_launch(thread_comm_request_network_launch_original_at(10002,"GS",2U,10002,(uint32_t)ticks,audit_tick),10002);}
 static void audit_launch_phase(const char*phase){
  if(!strcmp(phase,"pending"))return;
  thread_comm_launch_owner_t owner={0};assert(thread_comm_take_accepted_launch(&owner));
@@ -297,7 +298,7 @@ int main(int argc,char**argv){
   assert(response[1]==BOARD_RECOVERY_RESULT_OK&&final.actual_state==0&&!thread_comm_get_abort()&&persistent_store_controls_ready()&&final.abort_epoch==original.abort_epoch+1U&&finished==1);
   writes=media_writes;send_req(r,&recover,source);main_service();assert(media_writes==writes&&finished==1);
   if(!strcmp(scenario,"completed_new_launch_replay")){
-   assert(thread_comm_request_network_launch_original_at(10008,"GS",2,10008,(uint32_t)ticks,audit_tick)==TX_SUCCESS);audit_launch_phase("completed");now=10010;
+   assert(confirmed_launch(thread_comm_request_network_launch_original_at(10008,"GS",2,10008,(uint32_t)ticks,audit_tick),10008)==TX_SUCCESS);audit_launch_phase("completed");now=10010;
    send_req(r,&recover,source);recover.nonce=772;recover.expected_abort_epoch=final.abort_epoch;send_req(r,&recover,10009);main_service();
    assert(thread_comm_launch_continuity()&&media_writes==writes&&finished==1);
   }

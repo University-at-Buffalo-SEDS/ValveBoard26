@@ -39,6 +39,21 @@ uint8_t thread_comm_launch_effect_owned(const thread_comm_launch_owner_t*owner,v
 void thread_comm_launch_complete_owned(const thread_comm_launch_owner_t*owner);
 UINT thread_comm_request_network_launch_original(uint64_t source,const char*sender,uint32_t sender_len);
 UINT thread_comm_request_network_launch_original_at(uint64_t source,const char*sender,uint32_t sender_len,uint64_t observed_utc,uint32_t observed_tick,uint32_t(*monotonic_now)(void));
+/* ---- For launch_link.c. visit runs under the state owner; 0: busy, not run.
+ * The *_locked functions may only be called from there. ---- */
+uint8_t thread_comm_launch_visit(void (*visit)(void *), void *context);
+/* accepted: a new Launch and its Pilot time. ended: every end of a launch on this
+ * board, with the cause (LX_* of launch_exchange.h). */
+void thread_comm_bind_launch_link(void (*accepted)(uint64_t source, uint32_t pilot_at), void (*ended)(uint8_t cause));
+/* Pilot closed at once if the sequence opened it, and the sequence stopped. */
+UINT thread_comm_bind_launch_stop(void (*stop)(void));
+/* The Actuator Board accepted: the control thread may take the sequence. */
+void thread_comm_launch_ready_locked(uint64_t source);
+/* The Actuator Board holds its sequence: sets the launch latch (automatic aborts off).
+ * 0: this launch is gone or the latch cannot be stored; it must be cancelled. */
+uint8_t thread_comm_launch_confirmed_locked(uint64_t source);
+/* Takes both back; may be called again. */
+void thread_comm_launch_drop_locked(uint64_t source);
 uint8_t thread_comm_take_accepted_launch(thread_comm_launch_owner_t*out);
 /* Network FLIGHT_STATE (contract set (a)): Startup, Idle, Fill, Armed, Launch,
  * Landed, Aborted and InFlight. RETIRED members are never on the wire: a

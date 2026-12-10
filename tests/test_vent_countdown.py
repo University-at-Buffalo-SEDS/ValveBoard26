@@ -271,7 +271,7 @@ static void solenoidOff(unsigned*h){(void)h;owned('p');pilot_hw=0;}
 static void dump_servo_close(void){owned('d');dump_hw=0;}static void dump_servo_open(void){owned('D');dump_hw=1;}
 static void no_servo_close(void){owned('v');vent_hw=0;}static void no_servo_open(void){owned('V');vent_hw=1;}
 static uint8_t g_pilot_valve_state,g_sim_pilot_valve_state,g_nitrous_servo_open_state,g_no_servo_open_state;
-static uint8_t g_launch_sequence_active,g_launch_sequence_actuator_started,g_launch_sequence_pilot_opened,g_aborted;
+static uint8_t g_launch_sequence_active,g_launch_sequence_pilot_opened,g_aborted;
 static uint32_t g_launch_sequence_pilot_open_ticks,g_sim_valve_commands_executed,g_sim_last_valve_command;
 static uint64_t g_sim_last_valve_command_ms;static ULONG g_abort_last_status_ticks;
 static volatile uint8_t g_outputs_initialized=1;
@@ -291,6 +291,7 @@ static void service_launch_sequence_request(void){}
 CONTROL_SOURCE
 static unsigned has(const char*text){for(unsigned i=0;i<report_count&&i<256U;i++)if(!strcmp(reports[i],text))return 1;return 0;}
 static unsigned has_prefix(const char*text){for(unsigned i=0;i<report_count&&i<256U;i++)if(!strncmp(reports[i],text,strlen(text)))return 1;return 0;}
+#include "ACTUATOR_BOARD"
 static void boot_board(void){
  latched=launch_latched=backup_ready=0;board_abort_latch_init();
  g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
@@ -309,7 +310,7 @@ static void loop_ms(unsigned n,unsigned hb_period){
 /* Launch admission and its pilot sequence, then the closed post-Launch state. */
 static void launch(void){
  assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ARMED)==TX_SUCCESS);
- assert(thread_comm_request_launch_sequence(42)==TX_SUCCESS);assert(board_launch_latch_is_set());
+ assert(confirmed_launch(thread_comm_request_launch_sequence(42),42)==TX_SUCCESS);assert(board_launch_latch_is_set());
  vent_hw=dump_hw=0;g_no_servo_open_state=g_nitrous_servo_open_state=0;
  thread_comm_launch_owner_t owner;assert(thread_comm_take_accepted_launch(&owner));
 }
@@ -360,7 +361,7 @@ static void owner_case(void){
  assert(!thread_comm_post_launch_vent_effect(count_call,&called)&&!called);
  loop_ms(10000,500);
  assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ARMED)==TX_SUCCESS);
- assert(thread_comm_request_launch_sequence(42)==TX_SUCCESS);
+ assert(confirmed_launch(thread_comm_request_launch_sequence(42),42)==TX_SUCCESS);
  /* Accepted but never started: retired so the pilot can never open after. */
  assert(thread_comm_post_launch_vent_effect(count_call,&called)&&called==1);
  thread_comm_launch_owner_t owner;assert(!thread_comm_take_accepted_launch(&owner));
@@ -446,7 +447,7 @@ class VentCountdownTests(unittest.TestCase):
         pieces = '\n'.join(function(control, n) for n in names)
         pieces += '\nstatic void vent_operator_command(void);\n' + function(control, 'handle_command')
         owner = OWNER_HARNESS.replace('LATCH_SOURCE', latch).replace('SHARED_SOURCE', shared)
-        owner = owner.replace('CONTROL_SOURCE', pieces + '\n' + control[start:end] + EXTRA)
+        owner = owner.replace('ACTUATOR_BOARD', str(ROOT / 'tests/fixtures/launch_exchange/actuator_board.inc')).replace('CONTROL_SOURCE', pieces + '\n' + control[start:end] + EXTRA)
         (tmp / 'owner.c').write_text(owner)
         cls.owner = tmp / 'owner'
         subprocess.run(CFLAGS + ['-Wno-unused-function', '-I', str(tmp), '-I', str(ROOT / 'Core/Inc'),

@@ -609,6 +609,10 @@ static overpressure_sample_t latest;
 static void data_acq_latest_pressure(overpressure_sample_t*out){*out=latest;}
 APPLY_SOURCE
 CONTROL_SOURCE
+#include "ACTUATOR_BOARD"
+static uint8_t launch_end;static unsigned launch_ends;static void count_end(uint8_t cause){launch_end=cause;launch_ends++;}
+/* A launch confirmed by the Actuator Board; then this flight state. */
+static void confirmed(uint8_t state){assert(confirmed_launch(thread_comm_request_launch_sequence(42),42)==TX_SUCCESS&&board_launch_latch_is_set());assert(thread_comm_set_flight_state(state)==TX_SUCCESS);}
 static void reset_power(void){
  memset(&tamp,0,sizeof tamp);latched=launch_latched=backup_ready=0;board_abort_latch_init();
  g_thread_comm_initialized=0;TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
@@ -716,22 +720,35 @@ static void manual_abort_in_window_case(void){
  const unsigned p=physical;run(1000.0f,4000);assert(physical==p&&!pilot_hw);
 }
 
+static void ready_only(void*source){thread_comm_launch_ready_locked(*(uint64_t*)source);}
+static void stop_sequence(void){g_launch_sequence_active=0;}
 static void launch_exclusion_case(void){
  const uint8_t burn_states[]={VALVE_FLIGHT_STATE_LAUNCH,VALVE_FLIGHT_STATE_IN_FLIGHT,VALVE_FLIGHT_STATE_LANDED,VALVE_FLIGHT_STATE_RETIRED_ASCENT,VALVE_FLIGHT_STATE_RETIRED_COAST,VALVE_FLIGHT_STATE_RETIRED_APOGEE,VALVE_FLIGHT_STATE_RETIRED_PARACHUTE_DEPLOY,VALVE_FLIGHT_STATE_RETIRED_DESCENT,VALVE_FLIGHT_STATE_RETIRED_RECOVERY};
  for(unsigned i=0;i<sizeof burn_states;i++){
-  reset_power();assert(thread_comm_set_flight_state(burn_states[i])==TX_SUCCESS);
+  reset_power();confirmed(burn_states[i]);
   close_dump_vent_hw();pilot_hw=1;const unsigned p=physical;run(1000.0f,5000);
   assert(physical==p&&pilot_hw&&!dump_hw&&!vent_hw&&!actuator_count&&!thread_comm_get_abort());
   assert(g_overpressure.stage==OVERPRESSURE_ALARM&&has_prefix("Valve Board overpressure during launch, no valve action: 1000 psi [L1]"));
   assert(!overpressure_refused(CMD_DUMP_CLOSE)&&!overpressure_refused(CMD_PILOT_CLOSE));
  }
- /* Launch admitted but still in its 10 s delay counts as launched. */
- reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ARMED)==TX_SUCCESS);
- assert(thread_comm_request_launch_sequence(42)==TX_SUCCESS);assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ARMED)==TX_SUCCESS);
+ /* The flight state alone excludes nothing. */
+ for(unsigned i=0;i<sizeof burn_states;i++){
+  reset_power();assert(thread_comm_set_flight_state(burn_states[i])==TX_SUCCESS);
+  close_dump_vent_hw();run(1000.0f,300);assert(dump_hw&&vent_hw&&actuator_count==3);
+ }
+ /* Confirmed but still in its 10 s delay counts as launched. */
+ reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ARMED)==TX_SUCCESS);confirmed(VALVE_FLIGHT_STATE_ARMED);
  close_dump_vent_hw();{const unsigned p=physical;run(1000.0f,5000);assert(physical==p&&!dump_hw&&!pilot_hw&&!actuator_count);}
- /* Local launch sequence active (main-thread view) also excludes. */
- reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ARMED)==TX_SUCCESS);
- g_launch_sequence_active=1;close_dump_vent_hw();{const unsigned p=physical;run(1000.0f,5000);assert(physical==p&&!dump_hw);}
+ /* A launch that still waits for the Actuator Board: the relief works and ends it. */
+ for(unsigned ready=0;ready<2;ready++){
+  reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ARMED)==TX_SUCCESS);
+  thread_comm_bind_launch_link(0,count_end);assert(thread_comm_bind_launch_stop(stop_sequence)==TX_SUCCESS);launch_ends=0;
+  assert(thread_comm_request_launch_sequence(42)==TX_SUCCESS&&!board_launch_latch_is_set());
+  if(ready){thread_comm_launch_owner_t owner;uint64_t source=42;assert(thread_comm_launch_visit(ready_only,&source)&&thread_comm_take_accepted_launch(&owner));g_launch_sequence_active=1;}
+  close_dump_vent_hw();run(1000.0f,300);assert(dump_hw&&vent_hw&&actuator_count==3&&!g_launch_sequence_active);
+  assert(launch_ends==1&&launch_end==LX_ABORT_PRESSURE&&confirmed_launch(TX_SUCCESS,42)!=TX_SUCCESS&&!board_launch_latch_is_set());
+  thread_comm_bind_launch_link(0,0);
+ }
  /* Retained launch latch after reboot still excludes. */
  reset_power();tamp.BKP28R=0x4c41554eU;tamp.BKP29R=~0x4c41554eU;latched=launch_latched=backup_ready=0;board_abort_latch_init();
  g_thread_comm_initialized=0;{TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);}
@@ -739,12 +756,12 @@ static void launch_exclusion_case(void){
  /* Flight state Aborted is not a burn: relief acts. */
  reset_power();assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ABORTED)==TX_SUCCESS);
  close_dump_vent_hw();run(900.0f,280);assert(dump_hw&&vent_hw);
- /* Exclusion is atomic in the owner: every state 0..255. */
+ /* Exclusion is atomic in the owner and only the confirmed launch counts, in every state 0..255. */
  for(unsigned st=0;st<256;st++){
   reset_power();assert(thread_comm_set_flight_state((uint8_t)st)==TX_SUCCESS);
-  const unsigned excluded=(st>=VALVE_FLIGHT_STATE_LAUNCH&&st<=VALVE_FLIGHT_STATE_RETIRED_RECOVERY)||st==VALVE_FLIGHT_STATE_IN_FLIGHT;
-  assert(thread_comm_overpressure_excluded()==excluded);
-  assert(thread_comm_request_overpressure_abort(1,950,0)==!excluded);
+  assert(!thread_comm_overpressure_excluded()&&thread_comm_request_overpressure_abort(1,950,0));
+  reset_power();confirmed((uint8_t)st);
+  assert(thread_comm_overpressure_excluded()&&!thread_comm_request_overpressure_abort(1,950,0));
  }
 }
 
@@ -850,9 +867,9 @@ static void startup_steady_case(void){
  assert(actuator_count==5&&actuator[4]==(16U|THREAD_COMM_AUTOMATIC_TAG)&&g_safety_first_abort.reason==SAFETY_ABORT_OVERPRESSURE);
 }
 
-/* An untrusted high reading after Launch admission is reported only. */
+/* An untrusted high reading after a confirmed Launch is reported only. */
 static void untrusted_launch_case(void){
- reset_power();g_overpressure.trusted=0U;assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_LAUNCH)==TX_SUCCESS);
+ reset_power();g_overpressure.trusted=0U;confirmed(VALVE_FLIGHT_STATE_LAUNCH);
  close_dump_vent_hw();pilot_hw=1;const unsigned p=physical;run(1000.0f,2000);
  assert(physical==p&&!actuator_count&&has("Valve Board overpressure reading untrusted, not acted on: 1000 psi [U0]"));
  assert(g_overpressure.stage==OVERPRESSURE_IDLE);
@@ -903,7 +920,7 @@ class OverpressureTests(unittest.TestCase):
         owner = OWNER_HARNESS.replace('LATCH_SOURCE', latch).replace('SHARED_SOURCE', shared)
         owner = owner.replace('APPLY_SOURCE', 'static void apply_automatic_valve(uint8_t command);\n' +
                               function(control, 'apply_automatic_valve'))
-        owner = owner.replace('CONTROL_SOURCE', '#define TELEMETRY_ENABLED 1\n' + control[start:end])
+        owner = owner.replace('ACTUATOR_BOARD', str(ROOT / 'tests/fixtures/launch_exchange/actuator_board.inc')).replace('CONTROL_SOURCE', '#define TELEMETRY_ENABLED 1\n' + control[start:end])
         (tmp / 'owner.c').write_text(owner)
         cls.owner = tmp / 'owner'
         subprocess.run(CFLAGS + ['-Wno-unused-function', '-I', str(tmp), '-I', str(ROOT / 'Core/Inc'),

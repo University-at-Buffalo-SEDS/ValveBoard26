@@ -26,7 +26,7 @@ static void launch(uint64_t at, uint64_t stamp) {
                               .payload_len = 1, .timestamp = stamp, .time_epoch = epoch};
     station_ms = at; (void)Valve_Command_handler(&p, 0); control();
 }
-/* FLIGHT_STATE Launch starts nothing, but would switch the automatic aborts off. */
+/* FLIGHT_STATE Launch is refused in Abort. */
 static void late_state(uint64_t stamp) {
     assert(thread_comm_apply_network_flight_state(VALVE_FLIGHT_STATE_LAUNCH, (uint64_t)epoch << 47 | stamp) != TX_SUCCESS);
 }
@@ -60,6 +60,7 @@ int main(int argc, char **argv) {
     assert(thread_comm_init(&pool) == 0);
     (void)read_outputs; (void)prepare; (void)beat; (void)run_to; (void)tick; (void)relief; (void)pilot; (void)heard; (void)refused; (void)others_pass; (void)opens; (void)closes; (void)until; (void)try_again;
     board_recovery_bind_owner(recovery_read_outputs, recovery_prepare_outputs, finish);
+    launch_link_init(); assert(thread_comm_bind_launch_stop(launch_stop_locked) == 0);
     boot_outputs(); pilot_port.ODR = 0;
     assert(thread_comm_set_flight_state((uint8_t)atoi(argv[2])) == 0);
     now_ms = 1000;

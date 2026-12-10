@@ -74,6 +74,6 @@ TAKE
 '''
   code='#include <stdlib.h>\n'+code
   code=code.replace('OFFER','return '+('thread_comm_admit_network_launch_original_at((thread_comm_msg_t){.cmd=CMD_IGNITER_SEQUENCE,.timestamp_ms=source},"GS",2U,utc,tick,clock);'if ab else'thread_comm_request_network_launch_original_at(source,"GS",2U,utc,tick,clock);'))
-  code=code.replace('TAKE','thread_comm_msg_t queued;uint32_t epoch;assert(thread_comm_receive_owned(&queued,&epoch)==TX_SUCCESS);assert(thread_comm_launch_claim(queued.timestamp_ms,epoch,&owner));'if ab else'assert(thread_comm_take_accepted_launch(&owner));')
+  code=code.replace('TAKE','thread_comm_msg_t queued;uint32_t epoch;assert(thread_comm_receive_owned(&queued,&epoch)==TX_SUCCESS);assert(thread_comm_launch_claim(queued.timestamp_ms,epoch,&owner));'if ab else'assert(!thread_comm_take_accepted_launch(&owner)&&confirmed_launch(TX_SUCCESS,source)==TX_SUCCESS&&thread_comm_take_accepted_launch(&owner));')
   for case in ['delay-0','delay-1000','delay-4000','delay-4250','delay-4500','delay-5000','future-boundary','future-refuse','stale-refuse','zero-source','zero-utc','max-utc','aged-pair-valid','aged-pair-stale','halfwrap','utc-overflow','tick-wrap','no-clock','stop-before-begin']:
    with self.subTest(case=case):compile_case(code,case,inline_state=True)

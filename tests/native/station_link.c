@@ -53,16 +53,17 @@ static SedsResult send_frame(const uint8_t *bytes, size_t len, void *user)
 static SedsResult deliver(const SedsPacketView *p, void *user)
 {
     (void)user;
-    const LinkPacket q = {p->ty == SEDS_DT_HEARTBEAT ? LINK_HEARTBEAT : p->ty == SEDS_DT_ABORT ? LINK_ABORT : LINK_COMMAND,
+    const LinkPacket q = {p->ty == SEDS_DT_HEARTBEAT ? LINK_HEARTBEAT : p->ty == SEDS_DT_ABORT ? LINK_ABORT :
+                          p->ty == SEDS_DT_LAUNCH_EXCHANGE ? LINK_EXCHANGE : LINK_COMMAND,
                           p->sender, p->sender_len, p->payload, p->payload_len, p->timestamp, p->time_epoch};
-    if (p->ty != SEDS_DT_HEARTBEAT && p->ty != SEDS_DT_ABORT && p->ty != SEDS_DT_VALVE_COMMAND) return SEDS_OK;
+    if (p->ty != SEDS_DT_HEARTBEAT && p->ty != SEDS_DT_ABORT && p->ty != SEDS_DT_VALVE_COMMAND && p->ty != SEDS_DT_LAUNCH_EXCHANGE) return SEDS_OK;
     return link_deliver(&q) ? SEDS_HANDLER_ERROR : SEDS_OK;
 }
 static SedsResult deliver_actuator(const SedsPacketView *p, void *user)
 {
     (void)user;
-    const LinkPacket q = {LINK_IGNITER, p->sender, p->sender_len, p->payload, p->payload_len, p->timestamp, p->time_epoch};
-    if (p->ty != SEDS_DT_ACTUATOR_COMMAND) return SEDS_OK;
+    const LinkPacket q = {LINK_EXCHANGE, p->sender, p->sender_len, p->payload, p->payload_len, p->timestamp, p->time_epoch};
+    if (p->ty != SEDS_DT_LAUNCH_EXCHANGE) return SEDS_OK;
     return actuator_deliver(&q) ? SEDS_HANDLER_ERROR : SEDS_OK;
 }
 static SedsResult ignore(const SedsPacketView *p, void *user) { (void)p; (void)user; return SEDS_OK; }
@@ -153,9 +154,22 @@ int link_actuator_stamp_age(uint16_t epoch, uint64_t unix_ms, uint8_t *kind, int
     return seds_router_network_stamp_age_ms(ab, epoch, unix_ms, kind, age_ms);
 }
 int link_board_time(uint64_t *unix_ms, uint16_t *epoch) { return seds_router_get_network_time_ms_with_epoch(vb, unix_ms, epoch); }
-int link_board_igniter(uint8_t command, uint64_t unix_ms)
+int link_exchange_pending(int board, uint64_t *ids, int size)
 {
-    tune(vb); return seds_router_log_typed_ex(vb, SEDS_DT_ACTUATOR_COMMAND, &command, 1, 1, SEDS_EK_UNSIGNED, &unix_ms, 1);
+    SedsReliablePendingRow rows[8]; int n = 0;
+    const int32_t total = seds_router_copy_reliable_pending(board == LINK_VALVE ? vb : ab, 0U, rows, 8U);
+    for (int32_t i = 0; i < total && i < 8; i++) if (rows[i].data_type == SEDS_DT_LAUNCH_EXCHANGE && n < size) ids[n++] = rows[i].packet_id;
+    return n;
+}
+void link_exchange_complete(int board, uint64_t id) { (void)seds_router_complete_reliable(board == LINK_VALVE ? vb : ab, id); }
+int link_exchange_send(int board, const uint8_t *payload, size_t len)
+{
+    static const uint32_t to_valve = SEDS_EP_VALVE_BOARD, to_actuator = SEDS_EP_ACTUATOR_BOARD;
+    SedsRouter *r = board == LINK_VALVE ? vb : ab;
+    SedsPacketView p = {.ty = SEDS_DT_LAUNCH_EXCHANGE, .data_size = len, .sender = board == LINK_VALVE ? "VB" : "AB", .sender_len = 2,
+        .endpoints = board == LINK_VALVE ? &to_actuator : &to_valve, .num_endpoints = 1, .payload = payload, .payload_len = len};
+    if (seds_router_get_network_time_ms_with_epoch(r, &p.timestamp, &p.time_epoch) != SEDS_OK) p.timestamp = now_ms;
+    tune(r); return seds_router_transmit_message_queue(r, &p);
 }
 int link_board_status(uint8_t *state, uint8_t *reference, uint8_t *holding, uint8_t *reason, uint32_t *sample_ms, uint32_t *step_ms)
 {

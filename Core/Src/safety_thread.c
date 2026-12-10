@@ -83,7 +83,6 @@ static void safety_check_heartbeat(void)
 static void safety_check_continuity(void)
 {
     const GPIO_PinState continuity_state = HAL_GPIO_ReadPin(Continuity_GPIO_Port, Continuity_Pin);
-    const uint8_t flight_state = thread_comm_get_flight_state();
     const uint64_t now_ms = safety_now_ms();
     const uint8_t was_broken = safety_continuity.broken;
     safety_last_continuity_state = continuity_state;
@@ -111,7 +110,7 @@ static void safety_check_continuity(void)
      * The launch latch also covers a board reset after Launch, which boots
      * in Startup. A break confirmed now counts from its first sample; one
      * carried over from before Launch counts from now, as before. */
-    if (flight_state >= VALVE_FLIGHT_STATE_LAUNCH || board_launch_latch_is_set())
+    if (board_launch_latch_is_set())
     {
         if (safety_launch_continuity_loss_since_ms == 0ULL)
         {
