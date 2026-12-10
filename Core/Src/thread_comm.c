@@ -556,6 +556,8 @@ void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
 static uint8_t pilot_open_refused_locked(thread_comm_msg_t msg, uint64_t stamp)
 {
     if (msg != CMD_PILOT_OPEN || !(g_link_hold || stamp <= g_link_cutoff)) return 0U;
+    /* Pressed after the accepted Launch: the operator wants it open, also late. */
+    if (launch_record_live_locked() && stamp > g_accepted_launch.owner.source_utc) return 0U;
     if (stamp == 0ULL || stamp != g_pilot_refused_stamp) g_pilot_refusal = 1U;
     g_pilot_refused_stamp = stamp;
     return 1U;

@@ -31,6 +31,9 @@ passes: press it again.
   Launch and its Pilot opening, opens tagged automatic (cold flow, the station's
   overpressure opening) and the board's own overpressure opening pass. Pilot is
   not closed by the loss itself.
+- Once a Launch is accepted, an open pressed after it passes, also late or during
+  a loss. One pressed before it stays refused, so it cannot open Pilot ahead of
+  the igniter.
 - The refusal is final: SEDSnet gets its acknowledgement. The board publishes the
   actual Pilot state and, once per press, the `WARNING` `Valve Board refused
   Pilot open: sent before or during a connection loss. Press open again.`

@@ -165,6 +165,19 @@ int main(int argc, char **argv) {
         until(12690); assert(pilot_port.ODR); until(12700); assert(!pilot_port.ODR);
         assert(g_launch_sequence_start_count == 1 && g_launch_sequence_completed && !aborted()); return 0;
     }
+    if (CASE("after_launch")) { /* Pressed after an accepted Launch: passes, also late and during a loss. */
+        station_ms = T + 1200; until(1200); command(CMD_SEQUENCE, T + 1200); assert(board_launch_latch_is_set());
+        until(6000); assert(g_link_hold);
+        refused(T + 1199); refused(T + 1200); /* Pressed before it: Pilot must not open ahead of the igniter. */
+        opens(CMD_PILOT_OPEN, T + 5900); closes(T + 5901);
+        heard(6200, T + 6200); opens(CMD_PILOT_OPEN, T + 5902); closes(T + 5903);
+        until(11190); assert(!pilot_port.ODR); until(11200); assert(pilot_port.ODR); until(12700); assert(!pilot_port.ODR);
+        until(20000); opens(CMD_PILOT_OPEN, T + 19000); assert(!aborted()); return 0; /* After the sequence. */
+    }
+    if (CASE("state_only")) { /* The station's Launch state without the Launch command is no accepted launch. */
+        assert(thread_comm_apply_network_flight_state(VALVE_FLIGHT_STATE_LAUNCH, T + 1200) == TX_SUCCESS);
+        until(5000); assert(g_link_hold); refused(T + 4000); return 0;
+    }
     if (CASE("launch_lost")) { /* The link is lost again from before until after the opening. */
         station_ms = T + 1200; until(1200); command(CMD_SEQUENCE, T + 1200);
         until(11200); assert(g_link_hold && pilot_port.ODR && !aborted()); return 0;
@@ -309,6 +322,9 @@ class PilotRefusalTests(unittest.TestCase):
 
     def test_launch_opens_pilot_through_a_loss(self):
         self.each('launch', 'launch_retry', 'launch_lost', 'late_launch', 'boot_launch', states=(2, 6))
+
+    def test_an_open_pressed_after_an_accepted_launch_passes(self):
+        self.each('after_launch', 'state_only', states=(2, 6))
 
     def test_the_overpressure_opening_passes(self):
         self.each('overpressure', 'boot_overpressure')
