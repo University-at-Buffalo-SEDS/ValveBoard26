@@ -34,9 +34,11 @@ passes: press it again.
 - The refusal is final: SEDSnet gets its acknowledgement. The board publishes the
   actual Pilot state and, once per press, the `WARNING` `Valve Board refused
   Pilot open: sent before or during a connection loss. Press open again.`
-- Stamps are the station's, with the network time epoch. If its clock was set
-  back without a new epoch, an open passes again after two heartbeats. Without a
-  station clock (stamp 0) only the first second after the return is covered.
+- Stamps are the station's, with the network time epoch. Late heartbeats with an
+  older stamp change nothing. If only older ones arrive for 1.5 s (clock set back
+  without a new epoch), the 1 s starts again in the new time, so an open passes
+  about 3 s after the change. Heartbeats and opens without a stamp do not count
+  as new.
 
 A continuity break aborts at once (4 samples, 30-40 ms) from Idle to Launch.
 

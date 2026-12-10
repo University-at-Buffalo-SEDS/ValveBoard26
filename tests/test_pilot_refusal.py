@@ -86,7 +86,7 @@ static void until(uint64_t ms) { while (now_ms < ms) { now_ms += 10; safety(); c
 static void heard(uint64_t ms, uint64_t stamp) {
     until(ms);
     const SedsPacketView p = {.ty = SEDS_DT_HEARTBEAT, .sender = "GS", .sender_len = 2, .timestamp = stamp, .time_epoch = epoch};
-    assert(Heartbeat_handler(&p, 0) == SEDS_OK);
+    assert(Heartbeat_handler(&p, 0) == SEDS_OK && control_packet_handler(&p, 0) == SEDS_OK); /* Both endpoints. */
 }
 /* Every command is acknowledged, so SEDSnet does not retry a refused one. */
 static void command(uint8_t cmd, uint64_t stamp) {
@@ -227,11 +227,34 @@ int main(int argc, char **argv) {
         heard(8000, T + 8000); refused(T + 7900); opens(CMD_PILOT_OPEN, T + 8001); return 0;
     }
     /* Clock changes over the loss: stamps restart, jump ahead, or a new network time epoch. */
-    const uint64_t S = CASE("clock_back") ? 500 : CASE("clock_forward") ? T * 10 : CASE("no_clock") ? 0 : CASE("epoch") ? 1000 : T;
+    const uint64_t S = CASE("clock_back") ? 500 : CASE("clock_forward") ? T * 10 : CASE("epoch") ? 1000 : T;
+    if (CASE("no_clock")) { /* Unstamped heartbeats never end the hold or change the cutoff. */
+        for (uint64_t t = 5000; t < 30000; t += 500) { heard(t, 0); refused(0); refused(T + 3000); }
+        others_pass(0); command(CMD_NORMALLY_OPEN_OPEN, 0); command(CMD_DUMP_OPEN, 0);
+        heard(30000, T + 30000); heard(30500, T + 30500); heard(30600, 0); heard(31000, T + 31000);
+        refused(T + 30900); heard(31100, 0); refused(0); refused(T + 30900); opens(CMD_PILOT_OPEN, T + 31001); return 0;
+    }
+    if (CASE("same_stamp")) { /* One old heartbeat again and again is not a link. */
+        for (uint64_t t = 5000; t < 30000; t += 500) { heard(t, T + 2000); refused(T + 3000); }
+        return 0;
+    }
+    if (CASE("back_while_settling")) {
+        heard(5000, T + 5000); heard(5500, T + 5500); heard(5600, 400);
+        for (uint64_t t = 6000; t < 8000; t += 500) { heard(t, t - 5200); refused(t - 5199); }
+        heard(8000, 2800); opens(CMD_PILOT_OPEN, 2801); return 0;
+    }
     if (CASE("epoch")) epoch++;
-    heard(5000, S ? S + 5000 : 0); heard(5500, S ? S + 5500 : 0); refused(S ? S + 5501 : 0); heard(6000, S ? S + 6000 : 0);
-    if (CASE("later_back")) { /* Set back without a new epoch: open again after two heartbeats. */
-        heard(6500, 1000); refused(1001); heard(7000, 1500); opens(CMD_PILOT_OPEN, 1501);
+    heard(5000, S + 5000); heard(5500, S + 5500); refused(S + 5501); heard(6000, S + 6000);
+    if (CASE("later_back")) { /* Set back without a new epoch: 7500 starts the 1 s again, 8500 ends it. */
+        for (uint64_t t = 6500; t < 8500; t += 500) { heard(t, t - 5500); refused(t - 5499); }
+        heard(8500, 3000); opens(CMD_PILOT_OPEN, 3001);
+    } else if (CASE("two_late_heartbeats")) { /* Different and advancing, between and right after new ones. */
+        heard(6400, T + 2000); heard(6450, T + 2500); refused(T + 3000);
+        for (uint64_t t = 6500; t < 12000; t += 500) {
+            heard(t, T + t); heard(t + 100, T + 2000 + t / 100); heard(t + 400, T + 2001 + t / 100); refused(T + 3000);
+        }
+        heard(12400, T + 2600); heard(12900, T + 2700); refused(T + 3000); heard(12950, T + 12950); /* Two new ones lost on top. */
+        refused(T + 3000); opens(CMD_PILOT_OPEN, T + 12951);
     } else if (CASE("later_epoch")) { /* Set back with a new epoch: no pause at all. */
         epoch++; opens(CMD_PILOT_OPEN, 1000); epoch--; refused(T + 3000);
     } else if (CASE("later_forward")) {
@@ -240,9 +263,9 @@ int main(int argc, char **argv) {
         for (uint64_t t = 6500; t < 9000; t += 500) { heard(t, T + 2000); refused(T + 3000); heard(t + 10, T + t); }
         opens(CMD_PILOT_OPEN, T + 9000);
     } else {
-        assert(CASE("clock_back") || CASE("clock_forward") || CASE("no_clock") || CASE("epoch"));
+        assert(CASE("clock_back") || CASE("clock_forward") || CASE("epoch"));
         if (CASE("epoch")) { epoch--; refused(T + 3000); epoch++; }
-        opens(CMD_PILOT_OPEN, S ? S + 6001 : 0);
+        opens(CMD_PILOT_OPEN, S + 6001);
     }
     return 0;
 }
@@ -260,7 +283,7 @@ class PilotRefusalTests(unittest.TestCase):
                  next(line for line in main.splitlines() if line.endswith('LaunchStart;'))]
         parts += [function(telemetry, n) for n in (
             'launch_monotonic_tick', 'admit_timed_launch', 'network_admission_result',
-            'Valve_Command_handler', 'Heartbeat_handler')]
+            'Valve_Command_handler', 'Heartbeat_handler', 'control_packet_handler')]
         parts += ['static void apply_automatic_valve(uint8_t command);']
         parts += [function(main, n) for n in (
             'ms_to_ticks', 'start_launch_sequence_locked', 'start_launch_sequence', 'service_launch_sequence_request',
@@ -294,8 +317,11 @@ class PilotRefusalTests(unittest.TestCase):
         self.each('boot', 'recovered')
 
     def test_clock_changes_do_not_lock_the_operator_out(self):
-        self.each('clock_back', 'clock_forward', 'no_clock', 'epoch',
-                  'later_back', 'later_epoch', 'later_forward', 'late_heartbeat')
+        self.each('clock_back', 'clock_forward', 'epoch',
+                  'later_back', 'later_epoch', 'later_forward', 'back_while_settling')
+
+    def test_late_heartbeats_do_not_admit_an_old_open(self):
+        self.each('late_heartbeat', 'two_late_heartbeats', 'same_stamp', 'no_clock')
 
     def test_the_control_loop_reports_before_its_abort_branch(self):
         entry = function((ROOT / 'Core/Src/main_thread.c').read_text(), 'main_thread_entry')

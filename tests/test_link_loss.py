@@ -55,7 +55,7 @@ static void boot_outputs(void) { BOOT }
 static uint32_t outputs(void) {
     uint32_t mask = 99; assert(recovery_read_outputs(&mask) & BOARD_RECOVERY_OUTPUTS_VALID); return mask;
 }
-static void beat(uint64_t ms) { now_ms = ms; assert(thread_comm_note_groundstation_heartbeat(ms) == 0); }
+static void beat(uint64_t ms) { now_ms = ms; for (int endpoint = 0; endpoint < 2; endpoint++) assert(thread_comm_note_groundstation_heartbeat(ms) == 0); }
 static void run_to(uint64_t ms) { while (now_ms < ms) { now_ms += 10; safety_check_heartbeat(); safety_check_continuity(); } }
 static uint32_t tick(void) { return (uint32_t)now_ms; }
 static void relief(void *c) { (void)c; dump_servo_open(); no_servo_open(); }

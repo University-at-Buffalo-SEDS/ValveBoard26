@@ -55,8 +55,9 @@ static uint32_t g_overpressure_pilot_epoch;
 /* Station link as a manual Pilot open sees it. Stamps are the station's network
  * stamp keys, *_ms is local uptime. State owner only. */
 static uint8_t g_link_hold;  /* Station not heard, or not yet for LINK_SETTLE_MS. */
-static uint8_t g_link_older; /* The last heartbeat was stamped before the cutoff. */
-static uint64_t g_link_cutoff, g_link_back_ms, g_link_last_ms;
+static uint64_t g_link_cutoff;
+static uint64_t g_link_back_ms; /* Start of the settling time, 0 not heard since the loss. */
+static uint64_t g_link_last_ms; /* Last heartbeat stamped after the cutoff. */
 static uint64_t g_pilot_refused_stamp; /* One report per press, not per retry. */
 static _Atomic uint8_t g_pilot_refusal;
 static uint8_t (*g_recovery_read_outputs)(uint32_t *);
@@ -438,7 +439,6 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_overpressure_relief_owned = 0U;
     g_overpressure_pilot_epoch = 0U;
     g_link_hold = 1U; /* Until the station has been heard. */
-    g_link_older = 0U;
     g_link_cutoff = g_link_back_ms = g_link_last_ms = g_pilot_refused_stamp = 0ULL;
     g_pilot_refusal = 0U;
     /* Queue initialization never reconstructs a physical operation from backup. */
@@ -526,28 +526,28 @@ void thread_comm_link_lost(uint64_t heartbeat_ms)
     }
     (void)command_state_release();
 }
-/* The Actuator Board's rule. The hold ends once heartbeats have arrived for
- * LINK_SETTLE_MS, so that an old queued heartbeat cannot set the cutoff; then
- * only an open stamped after the newest of them passes. Two heartbeats in a row
- * stamped before the cutoff (restarted station, clock set back) lower it, so a
- * clock change cannot lock the operator out; a single late one does not. */
+/* The Actuator Board's rule. The hold ends once heartbeats with advancing
+ * stamps have arrived for LINK_SETTLE_MS, so that an old queued heartbeat
+ * cannot set the cutoff; then only commands stamped after the newest of them pass.
+ * A heartbeat stamped no later than the cutoff is a late one, or the second
+ * delivery of one packet (two endpoints), and changes nothing. Only when no newer
+ * one has come for LINK_LOST_MS (station clock set back) does the hold start again in
+ * the new time, so a clock change cannot lock the operator out. A heartbeat
+ * without a stamp says nothing about the age of a command and is ignored. */
 void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
 {
-    if (!g_thread_comm_initialized ||
+    if (stamp == 0ULL || stamp == UINT64_MAX || !g_thread_comm_initialized ||
         tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return;
-    if (stamp == UINT64_MAX) stamp = 0ULL;
-    if (g_link_hold) {
-        if (g_link_back_ms == 0ULL || now_ms - g_link_last_ms >= THREAD_COMM_LINK_LOST_MS) {
-            g_link_back_ms = now_ms;
-            g_link_cutoff = stamp;
-        } else if (stamp > g_link_cutoff) g_link_cutoff = stamp;
+    const uint8_t newer = stamp > g_link_cutoff;
+    if (newer && !g_link_hold) g_link_last_ms = now_ms;
+    else if (g_link_back_ms == 0ULL || now_ms - g_link_last_ms >= THREAD_COMM_LINK_LOST_MS) {
+        g_link_hold = 1U;
+        g_link_back_ms = g_link_last_ms = now_ms;
+        g_link_cutoff = stamp;
+    } else if (newer) {
         g_link_last_ms = now_ms;
-        g_link_older = 0U;
+        g_link_cutoff = stamp;
         if (now_ms - g_link_back_ms >= THREAD_COMM_LINK_SETTLE_MS) g_link_hold = 0U;
-    } else {
-        const uint8_t older = stamp < g_link_cutoff;
-        if (older && g_link_older) g_link_cutoff = stamp;
-        g_link_older = older;
     }
     (void)command_state_release();
 }
@@ -555,7 +555,7 @@ void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
  * tagged automatic opens and the overpressure opening have their own paths. */
 static uint8_t pilot_open_refused_locked(thread_comm_msg_t msg, uint64_t stamp)
 {
-    if (msg != CMD_PILOT_OPEN || !(g_link_hold || (g_link_cutoff != 0ULL && stamp <= g_link_cutoff))) return 0U;
+    if (msg != CMD_PILOT_OPEN || !(g_link_hold || stamp <= g_link_cutoff)) return 0U;
     if (stamp == 0ULL || stamp != g_pilot_refused_stamp) g_pilot_refusal = 1U;
     g_pilot_refused_stamp = stamp;
     return 1U;
