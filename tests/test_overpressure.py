@@ -593,7 +593,7 @@ static int solenoidOn(unsigned*h){(void)h;owned();pilot_hw=1;return 0;}
 static void solenoidOff(unsigned*h){(void)h;owned();pilot_hw=0;}
 static void dump_servo_close(void){owned();dump_hw=0;}static void dump_servo_open(void){owned();dump_hw=1;}
 static void no_servo_close(void){owned();vent_hw=0;}static void no_servo_open(void){owned();vent_hw=1;}
-static uint8_t g_pilot_valve_state,g_sim_pilot_valve_state,g_nitrous_servo_open_state=1,g_no_servo_open_state=1,g_launch_sequence_active;
+static uint8_t g_pilot_valve_state,g_sim_pilot_valve_state,g_nitrous_servo_open_state=1,g_no_servo_open_state=1,g_launch_sequence_active,g_launch_stopped;
 static int32_t g_sim_pilot_solenoid_result;
 /* ---- network boundary ---- */
 static char reports[64][OVERPRESSURE_REPORT_MAX];static unsigned report_count;

@@ -170,7 +170,7 @@ int main(int argc, char **argv) {
 """
 
 
-def build(cls, harness=HARNESS, more=''):
+def build(cls, harness=HARNESS, more='', link=()):
     """Compile a harness, with more production parts, as cls.exe."""
     owner = (ROOT / 'Core/Src/thread_comm.c').read_text()
     main = (ROOT / 'Core/Src/main_thread.c').read_text()
@@ -198,7 +198,7 @@ def build(cls, harness=HARNESS, more=''):
     (p / 'test.c').write_text('#include <stdlib.h>\n#include <stdbool.h>\n' + code + harness)
     cls.exe = p / 'test'
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                    '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'), '-o', str(cls.exe)], check=True)
+                    '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'), *link, '-o', str(cls.exe)], check=True)
 
 
 class LinkLossTests(unittest.TestCase):

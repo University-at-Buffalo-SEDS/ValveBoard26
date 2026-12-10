@@ -24,13 +24,21 @@ typedef struct {
 #include "ground_heartbeat_owner.h"
 static struct { void *r; } g_router = {(void *)1};
 static uint64_t station_ms; /* Launch age: the station's clock now. */
+static uint8_t age_kind;        /* 1: newer epoch than the board's, no age. */
 static SedsResult seds_router_network_stamp_age_ms(void *r, uint16_t e, uint64_t t, uint8_t *k, int64_t *a) {
-    (void)r; (void)e; *k = 0; *a = (int64_t)station_ms - (int64_t)t; return SEDS_OK;
+    (void)r; (void)e; *k = age_kind; *a = age_kind ? 0 : (int64_t)station_ms - (int64_t)t; return SEDS_OK;
+}
+static int no_time; /* Nothing heard since the board's start. */
+typedef struct { uint8_t state, is_reference, holding, last_step_reason; uint32_t last_sample_age_ms, last_step_age_ms; } SedsTimeSyncStatus;
+static SedsTimeSyncStatus time_status = {.state = 2, .last_step_age_ms = UINT32_MAX};
+static SedsResult seds_router_get_timesync_status(void *r, SedsTimeSyncStatus *s) { (void)r; *s = time_status; return SEDS_OK; }
+static SedsResult seds_router_get_network_time_ms_with_epoch(void *r, uint64_t *t, uint16_t *e) {
+    (void)r; *t = UINT64_C(1794183589988); *e = 0; return no_time ? SEDS_IO : SEDS_OK;
 }
 static int32_t seds_pkt_get_u8(const SedsPacketView *p, uint8_t *v, size_t n) { (void)n; *v = p->payload[0]; return 1; }
 static unsigned refusals, warnings, pilot_reports, sdk_reject;
 static uint8_t reported_pilot;
-static char warning[128];
+static char warning[160];
 static SedsResult board_recovery_refused(void) { refusals++; return SEDS_OK; }
 static SedsResult board_recovery_sync_command_cutoff(void) { return SEDS_OK; }
 static uint8_t board_recovery_command_is_stale(const SedsPacketView *p) { (void)p; return 0; }
@@ -58,7 +66,7 @@ static SedsResult log_telemetry_string_asynchronous(uint32_t ty, const char *tex
 }
 static uint64_t telemetry_stamp_network_ms(uint64_t k) { return k; }
 static void telemetry_publish_flight_state_at(uint8_t s, uint64_t t) { (void)s; (void)t; }
-static void telemetry_send_actuator_command_at(uint8_t c, uint64_t t) { (void)c; (void)t; }
+static int telemetry_send_actuator_command_at(uint8_t c, uint64_t t) { (void)c; (void)t; return 0; }
 static uint8_t overpressure_refused(thread_comm_msg_t c) { (void)c; return 0; } /* tests/test_overpressure.py */
 static void vent_operator_command(void) {}
 static void main_thread_force_outputs_safe_off(void) { abort(); }
@@ -78,7 +86,7 @@ static uint16_t epoch = EPOCH;
 static void safety(void) { safety_check_heartbeat(); safety_check_continuity(); }
 static void control(void) { /* One control pass. */
     thread_comm_msg_t m; uint32_t e;
-    service_pilot_refusal(); service_launch_sequence_request();
+    service_link_refusals(); service_launch_sequence_request();
     while (thread_comm_receive_owned(&m, &e) == TX_SUCCESS) handle_command(m, e);
     service_launch_sequence();
 }
@@ -93,6 +101,12 @@ static void command(uint8_t cmd, uint64_t stamp) {
     const SedsPacketView p = {.ty = SEDS_DT_VALVE_COMMAND, .sender = "GS", .sender_len = 2,
                               .payload = &cmd, .payload_len = 1, .timestamp = stamp, .time_epoch = epoch};
     assert(Valve_Command_handler(&p, 0) == SEDS_OK); control();
+}
+static void try_again(uint64_t stamp) { /* Not acknowledged: SEDSnet delivers it again. */
+    static const uint8_t launch = CMD_SEQUENCE;
+    const SedsPacketView p = {.ty = SEDS_DT_VALVE_COMMAND, .sender = "GS", .sender_len = 2,
+                              .payload = &launch, .payload_len = 1, .timestamp = stamp, .time_epoch = epoch};
+    assert(Valve_Command_handler(&p, 0) == SEDS_HANDLER_ERROR); control();
 }
 static void refused(uint64_t stamp) {
     const unsigned r = refusals; const uint32_t odr = pilot_port.ODR;
@@ -186,6 +200,39 @@ int main(int argc, char **argv) {
         until(5000); station_ms = T + 5000; command(CMD_SEQUENCE, T + 1200);
         assert(board_launch_latch_is_set() && !refusals);
         until(11190); assert(!pilot_port.ODR); until(11200); assert(pilot_port.ODR); return 0;
+    }
+    if (CASE("later_time") || CASE("later_time_abort") || CASE("no_time")) { /* No age yet: try again, then the stamp counts. */
+        const uint64_t stamp = T + 1100;
+        if (CASE("no_time")) {
+            for (int n = 0; n < 4; n++) { /* Unsynced, its own leader, held, an epoch taken over by name only. */
+                time_status = (SedsTimeSyncStatus){.state = n ? 2 : 0, .is_reference = n == 1, .holding = n == 2,
+                    .last_step_reason = n == 3 ? 7 : 4, .last_sample_age_ms = 500, .last_step_age_ms = 400};
+                try_again(stamp);
+            }
+            time_status = (SedsTimeSyncStatus){.state = 2, .last_step_reason = 7, .last_sample_age_ms = 300, .last_step_age_ms = 400};
+            no_time = 1;
+        } else age_kind = 1;
+        try_again(stamp); until(now_ms + 250); try_again(stamp);
+        assert(!g_launch_sequence_start_count && !refusals && !warnings && !board_launch_latch_is_set());
+        if (CASE("later_time_abort")) { command(CMD_ABORT, stamp + 1); until(8000); assert(aborted() && !warnings); return 0; }
+        until(5000); no_time = 0; age_kind = 0; station_ms = stamp + 4900;
+        command(CMD_SEQUENCE, stamp); assert(board_launch_latch_is_set());
+        const uint64_t due = now_ms + 5100;
+        age_kind = 1; command(CMD_SEQUENCE, stamp); /* Delivered once more, also with the state owner busy. */
+        assert(thread_comm_launch_without_age(stamp, (uint32_t)now_ms) == TX_QUEUE_ERROR);
+        until(due - 20); assert(!pilot_port.ODR); until(due + 20); assert(pilot_port.ODR && !warnings && !refusals && !aborted());
+        return 0;
+    }
+    if (CASE("never_time")) { /* Reported once, then refused for good. */
+        const uint64_t stamp = T + 1100, from = now_ms;
+        age_kind = 1; for (int n = 0; n < 18; n++) { try_again(stamp); until(now_ms + 250); }
+        until(from + 4990); assert(!warnings); until(from + 5020); assert(warnings == 1 && !refusals);
+        assert(!strcmp(warning, "Valve Board refused Launch: pressed before the connection came back. "
+                                "Treat the motor as live. Press ABORT, then Reset all boards."));
+        command(CMD_SEQUENCE, stamp); assert(refusals == 1);
+        age_kind = 0; station_ms = stamp + 4000; command(CMD_SEQUENCE, stamp); assert(refusals == 2);
+        until(now_ms + 12000); assert(warnings == 1 && !g_launch_sequence_start_count && !board_launch_latch_is_set());
+        return 0;
     }
     if (CASE("overpressure")) {
         static const uint8_t open = CMD_PILOT_OPEN;
@@ -285,25 +332,31 @@ int main(int argc, char **argv) {
 """
 
 
+def build(cls, harness, stubs=(STUBS,), link=()):
+    """Compile harness with the command, heartbeat and Launch functions of this board."""
+    telemetry = (ROOT / 'Core/Src/telemetry.c').read_text()
+    main = (ROOT / 'Core/Src/main_thread.c').read_text()
+    defines = [line for line in main.splitlines() if line.startswith(('#define LAUNCH_SEQUENCE_PILOT_OPEN_D', '#define LAUNCH_SEQUENCE_IGNITER'))]
+    assert len(defines) == 3
+    parts = [stubs[0], *defines, '#define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS 100U',
+             next(line for line in main.splitlines() if line.endswith('LaunchStart;')),
+             '#define REFUSED_NO_IGNITER 4U', 'static uint8_t g_launch_stopped;',
+             next(line for line in telemetry.splitlines() if line.startswith('#define NETWORK_UTC_FLOOR_MS'))]
+    parts += [function(telemetry, n) for n in (
+        'launch_monotonic_tick', 'launch_clock_valid', 'admit_timed_launch', 'network_admission_result',
+        'Valve_Command_handler', 'Heartbeat_handler', 'control_packet_handler')]
+    parts += [*stubs[1:], 'static void apply_automatic_valve(uint8_t command);']
+    parts += [function(main, n) for n in (
+        'ms_to_ticks', 'start_launch_sequence_locked', 'send_igniter_command', 'start_launch_sequence', 'service_launch_sequence_request',
+        'service_launch_sequence_locked', 'service_launch_sequence', 'apply_automatic_valve',
+        'apply_manual_valve_locked', 'service_link_refusals', 'handle_command')]
+    test_link_loss.build(cls, harness, '\n' + '\n'.join(parts), link)
+
+
 class PilotRefusalTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        telemetry = (ROOT / 'Core/Src/telemetry.c').read_text()
-        main = (ROOT / 'Core/Src/main_thread.c').read_text()
-        defines = [line for line in main.splitlines() if line.startswith('#define LAUNCH_SEQUENCE_PILOT_OPEN_D')]
-        assert len(defines) == 2
-        parts = [STUBS, *defines, '#define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS 100U',
-                 next(line for line in main.splitlines() if line.endswith('LaunchStart;'))]
-        parts += [function(telemetry, n) for n in (
-            'launch_monotonic_tick', 'admit_timed_launch', 'network_admission_result',
-            'Valve_Command_handler', 'Heartbeat_handler', 'control_packet_handler')]
-        parts += ['static void apply_automatic_valve(uint8_t command);']
-        parts += [function(main, n) for n in (
-            'ms_to_ticks', 'start_launch_sequence_locked', 'start_launch_sequence', 'service_launch_sequence_request',
-            'service_launch_sequence_locked', 'service_launch_sequence', 'apply_automatic_valve',
-            'apply_manual_valve_locked', 'service_pilot_refusal', 'handle_command')]
-        prefix = test_link_loss.HARNESS.split('int main(')[0]
-        test_link_loss.build(cls, prefix + MAIN, '\n' + '\n'.join(parts))
+        build(cls, test_link_loss.HARNESS.split('int main(')[0] + MAIN)
 
     def each(self, *scenarios, states=(0, 1, 2, 6)):
         for scenario in scenarios:
@@ -326,6 +379,9 @@ class PilotRefusalTests(unittest.TestCase):
     def test_an_open_pressed_after_an_accepted_launch_passes(self):
         self.each('after_launch', 'state_only', states=(2, 6))
 
+    def test_a_launch_without_an_age_waits_and_is_reported_if_never_admitted(self):
+        self.each('later_time', 'later_time_abort', 'no_time', 'never_time', states=(1, 6))
+
     def test_the_overpressure_opening_passes(self):
         self.each('overpressure', 'boot_overpressure')
 
@@ -342,7 +398,7 @@ class PilotRefusalTests(unittest.TestCase):
     def test_the_control_loop_reports_before_its_abort_branch(self):
         entry = function((ROOT / 'Core/Src/main_thread.c').read_text(), 'main_thread_entry')
         loop = entry[entry.index('for (;;)'):]
-        self.assertLess(loop.index('service_pilot_refusal();'), loop.index('if (thread_comm_get_abort() != 0U)'))
+        self.assertLess(loop.index('service_link_refusals();'), loop.index('if (thread_comm_get_abort() != 0U)'))
 
 
 if __name__ == '__main__':

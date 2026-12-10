@@ -33,6 +33,8 @@ TX_THREAD main_thread;
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS 10000U
 _Static_assert(THREAD_COMM_LAUNCH_EFFECT_DELAY_MS == LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS,"Launch timeline delay drift");
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DURATION_MS 1500U
+/* The Actuator Board refuses the igniter command 5 s after the Launch stamp. */
+#define LAUNCH_SEQUENCE_IGNITER_SEND_MS 4500U
 #define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS \
     ((TX_TIMER_TICKS_PER_SECOND >= 10U) ? (TX_TIMER_TICKS_PER_SECOND / 10U) : 1U)
 #define MAIN_THREAD_MAX_COMMANDS_PER_TICK 4U
@@ -193,7 +195,7 @@ static void start_launch_sequence_locked(void*context){
  LaunchStart*q=context;if(g_launch_sequence_active)return;
  g_launch_manual_epoch=q->epoch;
     g_launch_sequence_active = 1U;
-    g_launch_sequence_actuator_started = 1U;
+    g_launch_sequence_actuator_started = 0U;
     g_launch_sequence_pilot_opened = 0U;
     g_launch_sequence_completed = 0U;
     g_launch_sequence_start_ticks=q->now;
@@ -201,6 +203,19 @@ static void start_launch_sequence_locked(void*context){
     g_launch_sequence_last_pilot_status_ticks = 0U;
     g_launch_sequence_start_count++;
  q->started=1U;
+}
+/* Pilot opens only after the igniter command was queued; until then it is tried on
+ * every pass of the control thread. */
+static void send_igniter_command(void)
+{
+#ifdef TELEMETRY_ENABLED
+    const uint64_t launch_timestamp_ms=telemetry_stamp_network_ms(g_launch_owner.source_utc);
+    if(launch_timestamp_ms!=0ULL&&
+       telemetry_send_actuator_command_at(CMD_IGNITER_SEQUENCE,launch_timestamp_ms)==SEDS_OK)
+        g_launch_sequence_actuator_started=1U;
+#else
+    g_launch_sequence_actuator_started=1U;
+#endif
 }
 static void start_launch_sequence(thread_comm_launch_owner_t owner)
 {
@@ -214,12 +229,11 @@ static void start_launch_sequence(thread_comm_launch_owner_t owner)
     /* The accepted owner keeps the command's network stamp key; publish at
      * that instant on this router's current clock. */
     const uint64_t launch_timestamp_ms=telemetry_stamp_network_ms(owner.source_utc);
-    if(launch_timestamp_ms!=0ULL){
+    if(launch_timestamp_ms!=0ULL)
         (void)telemetry_publish_flight_state_at(VALVE_FLIGHT_STATE_LAUNCH,launch_timestamp_ms);
-        (void)telemetry_send_actuator_command_at(CMD_IGNITER_SEQUENCE,launch_timestamp_ms);
-    }
     /* Source-zero is a local fixture boundary, never a renewed network UTC. */
 #endif
+    send_igniter_command();
     (void)publish_umbilical_status(CMD_SEQUENCE,1U);
 }
 static void service_launch_sequence_request(void)
@@ -243,6 +257,15 @@ static void service_launch_sequence_locked(void*context)
     const ULONG elapsed = (uint32_t)now - ((uint32_t)g_launch_sequence_start_ticks-(uint32_t)ms_to_ticks(LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS));
     g_launch_sequence_service_count++;
     g_launch_sequence_last_elapsed_ticks = elapsed;
+    if (g_launch_sequence_actuator_started == 0U)
+    {
+        if (elapsed >= ms_to_ticks(LAUNCH_SEQUENCE_IGNITER_SEND_MS) && elapsed < UINT32_C(0x80000000))
+        {
+            g_launch_sequence_active = 0U;
+            *events|=6U;
+        }
+        return;
+    }
     const ULONG pilot_open_duration_ticks =
         ms_to_ticks(LAUNCH_SEQUENCE_PILOT_OPEN_DURATION_MS);
 
@@ -276,12 +299,15 @@ static void service_launch_sequence_locked(void*context)
         *events|=2U;
     }
 }
+static uint8_t g_launch_stopped; /* Reported by service_link_refusals. */
 static void service_launch_sequence(void){
  uint8_t events=0U;
+ if(g_launch_sequence_active&&!g_launch_sequence_actuator_started)send_igniter_command();
  (void)thread_comm_launch_effect_owned(&g_launch_owner,service_launch_sequence_locked,&events);
  if(!g_launch_sequence_active)thread_comm_launch_complete_owned(&g_launch_owner);
  if(events&1U)(void)publish_umbilical_status(CMD_PILOT_OPEN,g_pilot_valve_state);
  if(events&2U)(void)publish_umbilical_status(CMD_SEQUENCE,g_launch_sequence_active);
+ if(events&4U)g_launch_stopped=1U;
 }
 
 /* No SDK/status publication while the shared launch-state mutex is held. */
@@ -472,20 +498,27 @@ static uint8_t overpressure_refused(thread_comm_msg_t cmd){
     g_overpressure_pending|=1U;
     return 1U;
 }
-/* A manual Pilot open refused after a link loss: the actual state, then why. */
-static void service_pilot_refusal(void){
+/* Commands refused or given up, mostly after a link loss: the actual state, then why. */
+#define REFUSED_NO_IGNITER 4U
+static void service_link_refusals(void){
 #ifdef TELEMETRY_ENABLED
     static ULONG attempt_ticks;
     static uint8_t pending;
     const ULONG now=tx_time_get();
-    if(thread_comm_take_pilot_refusal()){
+    uint8_t fresh=thread_comm_take_link_refusals((uint32_t)now);
+    if(g_launch_stopped){g_launch_stopped=0U;fresh|=REFUSED_NO_IGNITER;}
+    if(fresh){
         (void)publish_umbilical_status(CMD_PILOT_OPEN,g_pilot_valve_state);
-        pending=1U;attempt_ticks=now-OVERPRESSURE_RETRY_TICKS;
+        pending|=fresh;attempt_ticks=now-OVERPRESSURE_RETRY_TICKS;
     }
     if(!pending||(ULONG)(now-attempt_ticks)<OVERPRESSURE_RETRY_TICKS)return;
     attempt_ticks=now;
-    if(log_telemetry_string_asynchronous(SEDS_DT_WARNING,
-        "Valve Board refused Pilot open: sent before or during a connection loss. Press open again.")==SEDS_OK)pending=0U;
+    if((pending&THREAD_COMM_REFUSED_PILOT)&&log_telemetry_string_asynchronous(SEDS_DT_WARNING,
+        "Valve Board refused Pilot open: sent before or during a connection loss. Press open again.")==SEDS_OK)pending&=(uint8_t)~THREAD_COMM_REFUSED_PILOT;
+    if((pending&THREAD_COMM_REFUSED_LAUNCH)&&log_telemetry_string_asynchronous(SEDS_DT_WARNING,
+        "Valve Board refused Launch: pressed before the connection came back. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~THREAD_COMM_REFUSED_LAUNCH;
+    if((pending&REFUSED_NO_IGNITER)&&log_telemetry_string_asynchronous(SEDS_DT_WARNING,
+        "Valve Board stopped Launch: no igniter command sent, Pilot stays closed. Treat the motor as live. Press ABORT, then Reset all boards.")==SEDS_OK)pending&=(uint8_t)~REFUSED_NO_IGNITER;
 #endif
 }
 static void vent_operator_command(void);
@@ -749,7 +782,7 @@ void main_thread_entry(ULONG initial_input)
         if (!persistent_store_controls_ready()&&!thread_comm_launch_continuity()&&!post_launch_reset_hold()) main_thread_force_outputs_safe_off();
         service_overpressure();
         service_vent_countdown();
-        service_pilot_refusal();
+        service_link_refusals();
         service_launch_sequence_request();
 
         if (thread_comm_get_abort() != 0U)

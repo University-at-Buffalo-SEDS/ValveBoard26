@@ -32,6 +32,7 @@ uint8_t thread_comm_launch_begin_owned(const thread_comm_launch_owner_t*owner,vo
 /* Original network UTC is mapped once, before acceptance, to a bounded
  * monotonic effect deadline. No UTC lookup or retiming after acceptance. */
 #define THREAD_COMM_LAUNCH_EFFECT_DELAY_MS 10000U
+#define THREAD_COMM_LAUNCH_MAX_AGE_MS 5000U
 uint8_t thread_comm_launch_begin_owned_deadline(const thread_comm_launch_owner_t*owner,void(*apply)(void*),void*context,uint32_t*deadline);
 
 uint8_t thread_comm_launch_effect_owned(const thread_comm_launch_owner_t*owner,void(*apply)(void*),void*context);
@@ -218,8 +219,14 @@ uint8_t thread_comm_heartbeat_abort_allowed(void);
 #define THREAD_COMM_LINK_SETTLE_MS 1000ULL
 void thread_comm_link_lost(uint64_t heartbeat_ms);
 void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp);
-/* 1 once per refused press; the control owner reports it. */
-uint8_t thread_comm_take_pilot_refusal(void);
+/* A Launch whose age this board cannot tell yet (no network time, or a newer time epoch
+ * than its clock). Returns the admission result: try again. If no copy is admitted within
+ * THREAD_COMM_LAUNCH_MAX_AGE_MS, the Launch is refused for good and reported. */
+UINT thread_comm_launch_without_age(uint64_t stamp, uint32_t tick);
+/* Refused presses since the last call; the control owner reports each once. */
+#define THREAD_COMM_REFUSED_PILOT 1U
+#define THREAD_COMM_REFUSED_LAUNCH 2U
+uint8_t thread_comm_take_link_refusals(uint32_t tick);
 /* Exact typed automatic ordinary-valve commands only; no launch/abort/pyro. */
 #define THREAD_COMM_AUTOMATIC_TAG 0x80U
 UINT thread_comm_admit_automatic(thread_comm_msg_t msg);

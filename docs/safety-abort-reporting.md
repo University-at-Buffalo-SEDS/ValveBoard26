@@ -43,6 +43,29 @@ passes: press it again.
   about 3 s after the change. Heartbeats and opens without a stamp do not count
   as new.
 
+A Launch is admitted up to 5 s after its stamp. The board judges that with its
+own network time, so it admits none while it has no such time: after its start,
+while it follows no time source, and after a step of the station's time until it
+has taken over the new time. It then does not acknowledge the Launch, as the
+Actuator Board does, and the station sends it again for up to 4.8 s. Admitted by
+one of these copies, Pilot still opens 10 s after the stamp and the igniter comes on
+5 s after it.
+
+- If no copy is admitted within 5 s of the first, the Launch is refused for good.
+  No sequence starts and no igniter command goes to the Actuator Board. Once per
+  press the board sends the `WARNING` `Valve Board refused Launch: pressed before
+  the connection came back. Treat the motor as live. Press ABORT, then Reset all
+  boards.`
+- Pilot opens only if the igniter command to the Actuator Board was queued. It is
+  tried until 4.5 s after the stamp. Then the sequence ends with Pilot closed and the
+  `WARNING` `Valve Board stopped Launch: no igniter command sent, Pilot stays
+  closed. ...`
+- The station does not undo its countdown for a refused Launch. A second press
+  of Launch is not sent.
+- Not covered: a Launch up to 5 s old still passes after a short loss. The board
+  does not know whether the Actuator Board received or accepted the igniter
+  command; Pilot opens without that.
+
 A continuity break aborts at once (4 samples, 30-40 ms) from Idle to Launch.
 
 The first local safety cause is retained in `g_safety_first_abort`.

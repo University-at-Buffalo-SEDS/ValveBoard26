@@ -245,15 +245,30 @@ static bool telemetry_unix_ms_to_utc(uint64_t unix_ms, int32_t *year, uint8_t *m
  * Pair quantization is bounded to one ThreadX tick. Accepted owners never
  * consult this clock again and exact duplicates keep their first deadline. */
 static uint32_t launch_monotonic_tick(void){return (uint32_t)tx_time_get();}
-/* The command's age comes from SEDSnet, translated across network time steps
- * (kind 1: a newer epoch this node is still re-anchoring to, aged by how long
- * ago this node first heard of it). The owner's deadline arithmetic receives
- * that age as an observation in the stamp's own time base. */
+/* The command's age comes from SEDSnet, translated across network time steps. The
+ * owner's deadline arithmetic receives that age as an observation in the stamp's own
+ * time base. Without the network's time, or in a newer epoch it has not adopted,
+ * this node has no age: not admitted now, as on the Actuator Board. SEDSnet delivers
+ * the command again; admitted then, both boards count from the same stamp. */
+#define NETWORK_UTC_FLOOR_MS UINT64_C(1577836800000) /* SEDSnet: below it a network time is an uptime. */
+/* Whether this node's clock has the network's time. Without a time source for 5 s it
+ * leads its own, and can then take over a newer epoch by name (step reason 7) without
+ * correcting its clock: the ages are wrong by the step until the next exchange. */
+static bool launch_clock_valid(const SedsPacketView*p) {
+ SedsTimeSyncStatus s;uint64_t own_ms=0U;uint16_t own_epoch=0U;
+ return seds_router_get_timesync_status(g_router.r,&s)==SEDS_OK&&s.state!=0U&&!s.is_reference&&!s.holding&&
+  (s.last_step_reason!=7U||s.last_sample_age_ms<s.last_step_age_ms)&&
+  seds_router_get_network_time_ms_with_epoch(g_router.r,&own_ms,&own_epoch)==SEDS_OK&&
+  (own_ms>=NETWORK_UTC_FLOOR_MS||p->timestamp<NETWORK_UTC_FLOOR_MS);
+}
 static UINT admit_timed_launch(const SedsPacketView*p) {
  const uint64_t source=network_stamp_of(p);uint8_t kind=3U;int64_t age=0;
  const uint32_t before=launch_monotonic_tick();
- if(!g_router.r||!source||source==UINT64_MAX||
-    seds_router_network_stamp_age_ms(g_router.r,p->time_epoch,p->timestamp,&kind,&age)!=SEDS_OK||kind>1U)return TX_QUEUE_ERROR;
+ if(!g_router.r||!source||source==UINT64_MAX)return TX_QUEUE_ERROR;
+ if(!launch_clock_valid(p)||
+    seds_router_network_stamp_age_ms(g_router.r,p->time_epoch,p->timestamp,&kind,&age)!=SEDS_OK||kind==1U||kind==3U)
+  return thread_comm_launch_without_age(source,before);
+ if(kind!=0U)return TX_QUEUE_ERROR;
  const uint32_t after=launch_monotonic_tick();
  if((uint32_t)(after-before)>1U)return TX_QUEUE_ERROR;
  const uint64_t magnitude=age<0?(uint64_t)(-(age+1))+1U:(uint64_t)age;

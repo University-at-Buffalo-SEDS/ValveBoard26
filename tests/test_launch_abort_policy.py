@@ -33,7 +33,7 @@ class LaunchAbortPolicyTests(unittest.TestCase):
         receiver = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'Abort_handler')
         command_receiver = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'network_admission_result')+'\n'+function((ROOT / 'Core/Src/telemetry.c').read_text(), 'Valve_Command_handler')
         clock_adapter = "unsigned long tx_time_get(void){return 0;}\nstatic SedsResult seds_router_network_stamp_age_ms(void*r,uint16_t e,uint64_t t,uint8_t*k,int64_t*a){(void)r;(void)e;*k=0U;*a=(int64_t)1234-(int64_t)t;return SEDS_OK;}\n#define FSTATE_RX() ((void)0)\n#define FSTATE_OUT(pkt, result, reason) (result)\n"
-        timed_helpers = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'launch_monotonic_tick')+'\n'+function((ROOT / 'Core/Src/telemetry.c').read_text(), 'admit_timed_launch')+'\n'
+        timed_helpers = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'launch_monotonic_tick')+'\nstatic bool launch_clock_valid(const SedsPacketView*p){(void)p;return true;}\n'+function((ROOT / 'Core/Src/telemetry.c').read_text(), 'admit_timed_launch')+'\n'
 
         managed_receiver = function((ROOT / 'Core/Src/telemetry.c').read_text(), 'flight_state_admit')+'\n'+function((ROOT / 'Core/Src/telemetry.c').read_text(), 'Flight_State_handler')
         control_source=(ROOT/'Core/Src'/('main_task.c' if ab else 'main_thread.c')).read_text()

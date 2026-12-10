@@ -54,7 +54,7 @@ int main(int argc, char **argv) {
     assert(argc == 3);
     TX_BYTE_POOL pool = {0};
     assert(thread_comm_init(&pool) == 0);
-    (void)read_outputs; (void)prepare; (void)beat; (void)run_to; (void)tick; (void)relief; (void)pilot; (void)heard; (void)refused; (void)others_pass; (void)opens; (void)closes; (void)until;
+    (void)read_outputs; (void)prepare; (void)beat; (void)run_to; (void)tick; (void)relief; (void)pilot; (void)heard; (void)refused; (void)others_pass; (void)opens; (void)closes; (void)until; (void)try_again;
     board_recovery_bind_owner(recovery_read_outputs, recovery_prepare_outputs, finish);
     boot_outputs(); pilot_port.ODR = 0;
     assert(thread_comm_set_flight_state((uint8_t)atoi(argv[2])) == 0);
@@ -87,21 +87,9 @@ int main(int argc, char **argv) {
 class OldLaunchAfterAbortTests(base.PilotRefusalTests):
     @classmethod
     def setUpClass(cls):
-        keep = base.STUBS, base.MAIN, base.function
-        names = []
-
-        def function(text, name):
-            code = keep[2](text, name)
-            names.append(name)
-            return code + '\n' + keep[2](text, 'Abort_handler') if name == 'Valve_Command_handler' else code
-
-        base.STUBS, base.MAIN, base.function = STUBS, MAIN.replace('CASE(', 'IS(').replace(
-            '#define T ', '#define IS(name) (!strcmp(argv[1], name))\n#define T ', 1), function
-        try:
-            super().setUpClass()
-        finally:
-            base.STUBS, base.MAIN, base.function = keep
-        assert 'Valve_Command_handler' in names
+        telemetry = (base.ROOT / 'Core/Src/telemetry.c').read_text()
+        main = MAIN.replace('CASE(', 'IS(').replace('#define T ', '#define IS(name) (!strcmp(argv[1], name))\n#define T ', 1)
+        base.build(cls, test_link_loss.HARNESS.split('int main(')[0] + main, (STUBS, base.function(telemetry, 'Abort_handler')))
 
     def test_while_aborted(self):
         self.each('late', 'running', 'equal_stamp', 'no_time', 'restart', states=(2, 6))

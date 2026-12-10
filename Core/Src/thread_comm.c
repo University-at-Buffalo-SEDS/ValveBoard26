@@ -58,8 +58,11 @@ static uint8_t g_link_hold;  /* Station not heard, or not yet for LINK_SETTLE_MS
 static uint64_t g_link_cutoff;
 static uint64_t g_link_back_ms; /* Start of the settling time, 0 not heard since the loss. */
 static uint64_t g_link_last_ms; /* Last heartbeat stamped after the cutoff. */
-static uint64_t g_pilot_refused_stamp; /* One report per press, not per retry. */
-static _Atomic uint8_t g_pilot_refusal;
+static uint64_t g_pilot_refused_stamp, g_launch_refused_stamp; /* One report per press, not per retry. */
+static uint64_t g_launch_waiting_stamp; /* A Launch this board has no age for yet, and since when. */
+static uint32_t g_launch_waiting_tick;
+static _Atomic uint8_t g_launch_waiting;
+static _Atomic uint8_t g_link_refusals; /* THREAD_COMM_REFUSED_* */
 static uint8_t (*g_recovery_read_outputs)(uint32_t *);
 static uint8_t (*g_recovery_prepare)(uint8_t);
 static void (*g_recovery_finish)(void);
@@ -439,8 +442,8 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_overpressure_relief_owned = 0U;
     g_overpressure_pilot_epoch = 0U;
     g_link_hold = 1U; /* Until the station has been heard. */
-    g_link_cutoff = g_link_back_ms = g_link_last_ms = g_pilot_refused_stamp = 0ULL;
-    g_pilot_refusal = 0U;
+    g_link_cutoff = g_link_back_ms = g_link_last_ms = g_pilot_refused_stamp = g_launch_refused_stamp = 0ULL;
+    g_link_refusals = 0U;
     /* Queue initialization never reconstructs a physical operation from backup. */
     launch_revoke_locked();
     g_accepted_launch.initial_verified=0U;
@@ -555,16 +558,39 @@ void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp)
  * tagged automatic opens and the overpressure opening have their own paths. */
 static uint8_t pilot_open_refused_locked(thread_comm_msg_t msg, uint64_t stamp)
 {
-    if (msg != CMD_PILOT_OPEN || !(g_link_hold || stamp <= g_link_cutoff)) return 0U;
+    if (msg != CMD_PILOT_OPEN || (!g_link_hold && stamp > g_link_cutoff)) return 0U;
     /* Pressed after the accepted Launch: the operator wants it open, also late. */
     if (launch_record_live_locked() && stamp > g_accepted_launch.owner.source_utc) return 0U;
-    if (stamp == 0ULL || stamp != g_pilot_refused_stamp) g_pilot_refusal = 1U;
+    if (stamp == 0ULL || stamp != g_pilot_refused_stamp) g_link_refusals |= THREAD_COMM_REFUSED_PILOT;
     g_pilot_refused_stamp = stamp;
     return 1U;
 }
-uint8_t thread_comm_take_pilot_refusal(void)
+UINT thread_comm_launch_without_age(uint64_t stamp, uint32_t tick)
 {
-    return atomic_exchange_explicit(&g_pilot_refusal, 0U, memory_order_acq_rel);
+    if (!g_thread_comm_initialized ||
+        tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER) != TX_SUCCESS) return TX_MUTEX_ERROR;
+    const uint8_t refused = stamp == g_launch_refused_stamp;
+    if (!refused && g_accepted_launch.phase == LAUNCH_NONE && !g_thread_comm_abort && !g_recovery_pending &&
+        stamp != g_launch_waiting_stamp) {
+        g_launch_waiting_stamp = stamp;
+        g_launch_waiting_tick = tick;
+        g_launch_waiting = 1U;
+    }
+    (void)command_state_release();
+    return refused ? THREAD_COMM_STALE_TIMESTAMP : TX_QUEUE_ERROR;
+}
+uint8_t thread_comm_take_link_refusals(uint32_t tick)
+{
+    if (g_launch_waiting && tx_mutex_get(&g_thread_comm_state_mutex, TX_NO_WAIT) == TX_SUCCESS) {
+        if (g_accepted_launch.phase != LAUNCH_NONE || g_thread_comm_abort || g_recovery_pending) g_launch_waiting = 0U;
+        else if ((uint32_t)(tick - g_launch_waiting_tick) >= THREAD_COMM_LAUNCH_MAX_AGE_MS * TX_TIMER_TICKS_PER_SECOND / 1000U) {
+            g_launch_waiting = 0U;
+            g_launch_refused_stamp = g_launch_waiting_stamp; /* Reported, so never admitted. */
+            g_link_refusals |= THREAD_COMM_REFUSED_LAUNCH;
+        }
+        (void)command_state_release();
+    }
+    return atomic_exchange_explicit(&g_link_refusals, 0U, memory_order_acq_rel);
 }
 UINT thread_comm_admit_network(thread_comm_msg_t msg, uint64_t timestamp_ms)
 {
@@ -1005,7 +1031,7 @@ static uint8_t launch_deadline_locked(uint64_t source,uint64_t observed_utc,
  if(elapsed_ms>6000U||observed_utc>UINT64_MAX-elapsed_ms)return 0U;
  const uint64_t utc=observed_utc+elapsed_ms;
  int64_t remaining=THREAD_COMM_LAUNCH_EFFECT_DELAY_MS;
- if(utc>=source){uint64_t age=utc-source;if(age>5000U)return 0U;remaining-=(int64_t)age;}
+ if(utc>=source){uint64_t age=utc-source;if(age>THREAD_COMM_LAUNCH_MAX_AGE_MS)return 0U;remaining-=(int64_t)age;}
  else{uint64_t future=source-utc;if(future>1000U)return 0U;remaining+=(int64_t)future;}
  /* Round a future deadline upward; a past deadline rounds toward now.
   * Both remain within the signed 32-bit monotonic comparison horizon. */
@@ -1022,6 +1048,7 @@ static UINT thread_comm_request_launch_sequence_impl(uint64_t source,uint8_t net
  if(!launch_identity_valid(sender,length)||!g_thread_comm_initialized||tx_mutex_get(&g_thread_comm_state_mutex,TX_NO_WAIT)!=TX_SUCCESS)return TX_MUTEX_ERROR;
  UINT status=TX_QUEUE_ERROR;uint8_t newly_staged=0U;uint32_t deadline=0U;
  if(g_accepted_launch.phase!=LAUNCH_NONE)status=launch_same_original_locked(source,sender,length)?TX_SUCCESS:TX_QUEUE_ERROR;
+ else if(network&&source&&source==g_launch_refused_stamp)status=THREAD_COMM_STALE_TIMESTAMP;
  else if(g_thread_comm_recovery_epoch!=0U&&g_thread_comm_recovery_epoch!=UINT32_MAX&&
    g_launch_serial<UINT32_MAX-1U&&!g_thread_comm_abort&&!g_recovery_pending&&!g_command_admission_fault&&
    !g_overpressure_relief_owned&&persistent_store_controls_ready()&&(!network||(network_timestamp_allowed_locked(source)&&launch_deadline_locked(source,observed_utc,observed_tick,monotonic_now,&deadline)))) {

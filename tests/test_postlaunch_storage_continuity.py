@@ -31,7 +31,7 @@ def compile_case(code,case,inline_state=False):
  if 'SedsResult Valve_Command_handler(' in code:
   telemetry=(ROOT/'Core/Src/telemetry.c').read_text()
   adapter='\nstatic SedsResult seds_router_network_stamp_age_ms(void*r,uint16_t e,uint64_t t,uint8_t*k,int64_t*a){(void)r;(void)e;*k=0U;*a=(int64_t)10000-(int64_t)t;return SEDS_OK;}\n'
-  helpers=adapter+function(telemetry,'launch_monotonic_tick')+'\n'+function(telemetry,'admit_timed_launch')+'\n'
+  helpers=adapter+function(telemetry,'launch_monotonic_tick')+'\nstatic bool launch_clock_valid(const SedsPacketView*p){(void)p;return true;}\n'+function(telemetry,'admit_timed_launch')+'\n'
   if 'network_admission_result(' in telemetry:
    helpers+='static SedsResult board_recovery_refused(void){return SEDS_OK;}\n'+function(telemetry,'network_admission_result')+'\n'
   code=code.replace('SedsResult Valve_Command_handler(',helpers+'SedsResult Valve_Command_handler(')
@@ -68,6 +68,9 @@ static thread_comm_launch_owner_t g_launch_owner;
 static int pilot_solenoid;
 #define TX_TIMER_TICKS_PER_SECOND 1000U
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DELAY_MS 10000U
+#define LAUNCH_SEQUENCE_IGNITER_SEND_MS 4500U
+#define SEDS_OK 0
+static uint8_t g_launch_stopped;
 #define LAUNCH_SEQUENCE_PILOT_OPEN_DURATION_MS 1500U
 #define LAUNCH_SEQUENCE_PILOT_STATUS_PERIOD_TICKS 100U
 #define MAIN_THREAD_MAX_COMMANDS_PER_TICK 4U
@@ -84,8 +87,8 @@ static void swd_control_service(void){}
 static void retry_pending_status_reports(void){}
 static void publish_all_umbilical_statuses(void){}
 /* Pressure stays nominal here; tests/test_overpressure.py owns that service. */
-static void service_overpressure(void){}static inline void service_vent_countdown(void){}static inline void vent_boot(void){}static inline void service_pilot_refusal(void){}
-"""+context+'\n'+'\n'.join(function(main,n)for n in [*(['post_launch_reset_hold'] if 'post_launch_reset_hold(void)' in main else []),'ms_to_ticks','manual_stop_apply_locked','main_thread_force_outputs_safe_off','start_launch_sequence_locked','start_launch_sequence','service_launch_sequence_request','apply_automatic_valve','service_launch_sequence_locked','service_launch_sequence'])+r"""
+static void service_overpressure(void){}static inline void service_vent_countdown(void){}static inline void vent_boot(void){}static inline void service_link_refusals(void){}
+"""+context+'\n'+'\n'.join(function(main,n)for n in [*(['post_launch_reset_hold'] if 'post_launch_reset_hold(void)' in main else []),'ms_to_ticks','manual_stop_apply_locked','main_thread_force_outputs_safe_off','start_launch_sequence_locked','send_igniter_command','start_launch_sequence','service_launch_sequence_request','apply_automatic_valve','service_launch_sequence_locked','service_launch_sequence'])+r"""
 static void abort_state(void){manual_stop_apply_locked();g_aborted=1;}
 static void service_abort_state(void){manual_stop_apply_locked();}
 static void handle_command(thread_comm_msg_t message,uint32_t epoch){(void)epoch;assert(message==CMD_ABORT);(void)thread_comm_request_manual_abort();}
