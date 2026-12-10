@@ -147,10 +147,10 @@ class QualificationContractTests(unittest.TestCase):
         self.assertNotIn("tx_thread_sleep", status)
         self.assertNotIn("init_telemetry_router", status)
 
-    def test_heartbeat_fail_safe_arms_only_after_a_link_is_established(self):
+    def test_heartbeat_fail_safe_waits_until_the_owner_arms_it(self):
         root = Path(build.__file__).resolve().parent
         safety = (root / "Core/Src/safety_thread.c").read_text()
-        no_link = safety.split("if (last_heartbeat_ms == 0ULL ||", 1)[1]
+        no_link = safety.split("if (thread_comm_heartbeat_abort_allowed() == 0U)", 1)[1]
         no_link = no_link.split("}", 1)[0]
         self.assertIn("return;", no_link)
         self.assertNotIn("safety_request_abort", no_link)

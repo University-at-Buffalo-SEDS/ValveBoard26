@@ -5,10 +5,12 @@ The heartbeat is sampled before the current time; a newer receive timestamp
 cannot underflow into an apparent timeout.
 
 Before Launch, 10 s without the GroundStation heartbeat aborts the board: Vent
-and Dump open, Pilot closed, and the ABORT report goes out. It needs a first
-heartbeat. A link that returns within 10 s aborts nothing.
+and Dump open, Pilot closed, and the ABORT report goes out. A link that returns
+within 10 s aborts nothing.
 
 - Above Idle: in every valve position, also with Pilot open in a test.
+- Station not heard since boot: in every state only when Vent or Dump is closed or
+  Pilot is open, 10 s after the first of them. A bay that boots first stays quiet.
 - Startup and Idle: only when Vent or Dump is closed or Pilot is open. The board boots, and a
   recovery reset to Startup or Idle returns, with both open, so an untouched bay
   does not latch when the station restarts. A bay left with Vent or Dump closed

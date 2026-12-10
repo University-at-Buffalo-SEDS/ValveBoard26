@@ -78,6 +78,7 @@ int main(int argc, char **argv) {
         beat(100); run_to(10090); assert(!aborted()); run_to(60000);
         assert(aborted() == active); return 0;
     }
+    if (CASE("untouched_never_heard")) { run_to(600000); assert(!aborted() && outputs() == 6U); return 0; }
     if (CASE("recovered")) { /* A recovery reset returns to the Abort position. */
         no_servo_close(); dump_servo_close(); pilot_port.ODR = 1; assert(outputs() == 1U);
         assert(recovery_prepare_outputs(state) && outputs() == 6U);
@@ -88,7 +89,11 @@ int main(int argc, char **argv) {
         beat(100); run_to(10090); assert(!aborted()); run_to(10100); assert(aborted()); return 0;
     }
     no_servo_close(); dump_servo_close(); /* Filling or full. */
-    if (CASE("never_heard")) { run_to(60000); assert(!aborted()); return 0; }
+    if (CASE("never_heard")) { /* 10 s from the first valve that left the position. */
+        no_servo_open(); dump_servo_open(); run_to(60000); assert(!aborted());
+        no_servo_close(); run_to(69990); assert(!aborted()); run_to(70000); assert(aborted());
+        assert(g_safety_first_abort.reason == SAFETY_ABORT_HEARTBEAT); return 0;
+    }
     beat(100);
     if (CASE("link_back")) {
         run_to(10090); beat(10090); run_to(20080); assert(!aborted());
@@ -217,8 +222,8 @@ class LinkLossTests(unittest.TestCase):
     def test_a_heartbeat_before_the_claim_wins(self):
         self.each('heartbeat_at_the_claim')
 
-    def test_never_before_a_first_heartbeat(self):
-        self.each('never_heard')
+    def test_before_a_first_heartbeat_only_away_from_the_abort_position(self):
+        self.each('never_heard', 'untouched_never_heard')
 
     def test_continuity_loss_aborts_at_once_also_at_idle(self):
         self.each('continuity', states=(1, 2, 6))

@@ -196,10 +196,10 @@ void thread_comm_service_safety_publication(void)
     if (tx_mutex_put(&g_thread_comm_state_mutex) != TX_SUCCESS)
         g_command_admission_fault = 1U;
 }
-/* Station link loss may abort: in every state before Launch, and at Startup/Idle
- * only when a valve is away from the Abort position. The board boots and recovers
+/* Station link loss may abort: in every state before Launch. At Startup/Idle, and
+ * before a first heartbeat, only when a valve is away from the Abort position. The board boots and recovers
  * into that position (Pilot closed, Vent and Dump open), so an untouched bay never
- * latches on a station restart. The output mask is main_thread.c
+ * latches on a station restart or while it waits for the station. The output mask is main_thread.c
  * recovery_read_outputs: 1 Pilot, 2 Vent open, 4 Dump open. The overpressure main
  * valve window ends in its own Abort and is not cut short. Called under the state
  * owner. */
@@ -209,7 +209,8 @@ static uint8_t link_loss_armed_locked(void)
     if (g_safety_report_closing || board_launch_latch_is_set() || g_thread_comm_abort ||
         g_overpressure_pilot_epoch == g_thread_comm_recovery_epoch ||
         g_thread_comm_flight_state >= VALVE_FLIGHT_STATE_LAUNCH) return 0U;
-    return g_thread_comm_flight_state > VALVE_FLIGHT_STATE_IDLE || g_recovery_read_outputs == 0 ||
+    return (g_thread_comm_flight_state > VALVE_FLIGHT_STATE_IDLE && g_thread_comm_groundstation_heartbeat_ms != 0ULL) ||
+        g_recovery_read_outputs == 0 ||
         (g_recovery_read_outputs(&mask) & BOARD_RECOVERY_OUTPUTS_VALID) == 0U || mask != 6U;
 }
 uint8_t thread_comm_request_local_abort(uint32_t reason, uint64_t at_ms,

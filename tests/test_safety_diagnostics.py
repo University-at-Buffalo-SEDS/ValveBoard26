@@ -32,7 +32,8 @@ static uint64_t telemetry_event_clock_snapshot(void){return 9000;}
 static uint64_t safety_now_ms(void) { return now_ms; }
 static uint64_t thread_comm_get_groundstation_heartbeat_ms(void) { return heartbeat; }
 static uint32_t thread_comm_abort_allowed(void) { return allowed; }
-static uint32_t thread_comm_heartbeat_abort_allowed(void) { return allowed; }
+/* The owner arms it; an untouched bay is not armed before a first heartbeat. */
+static uint32_t thread_comm_heartbeat_abort_allowed(void) { return allowed && heartbeat; }
 static uint32_t flight_state_now(void);
 static uint32_t thread_comm_get_flight_state(void) { return flight_state_now(); }
 static uint32_t suppressed;

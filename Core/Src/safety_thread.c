@@ -60,10 +60,9 @@ static void safety_check_heartbeat(void)
     /* Read reception before local uptime to avoid a concurrent-update underflow. */
     const uint64_t now_ms = safety_now_ms();
 
-    /* A board that boots before the GroundStation must remain safely idle:
-     * supervise only after its first heartbeat. The time restarts while the
-     * rule does not apply (Launch, Abort, untouched at Idle). */
-    if (last_heartbeat_ms == 0ULL || thread_comm_heartbeat_abort_allowed() == 0U)
+    /* The time restarts while the rule does not apply (Launch, Abort, untouched
+     * at Idle or before a first heartbeat). */
+    if (thread_comm_heartbeat_abort_allowed() == 0U)
     {
         safety_heartbeat_missing_since_ms = now_ms;
         return;
