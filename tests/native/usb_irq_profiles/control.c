@@ -10,6 +10,7 @@ TIM_HandleTypeDef htim6;
 volatile uint32_t g_watchdog_started;
 bool storage_ecc_fault(void) { return false; }
 void NVIC_SystemReset(void) { exit(49); }
+uint32_t HAL_GetTick(void) { return 0; }
 static unsigned calls[4], disable_count, clear_count, order;
 void HAL_DMA_IRQHandler(DMA_HandleTypeDef *p) { if (p != &hdma_adc3) exit(40); calls[0]++; }
 void HAL_FDCAN_IRQHandler(FDCAN_HandleTypeDef *p) { if (p != &hfdcan2) exit(41); calls[1]++; }

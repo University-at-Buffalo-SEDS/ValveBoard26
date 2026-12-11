@@ -47,8 +47,12 @@ A half-written flash word can fail the flash ECC check when it is read, which
 raises NMI. In a store read the handler clears that fault and the word counts
 as damaged. So does a word that only looks erased because the ECC corrected its
 one programmed bit: it cannot be written.
-Any other NMI ends in a reset. The host tests cover the repair and
-the handler's logic, not the real ECC fault.
+For other NMIs, the handler requests a processor reset immediately if the
+watchdog has not started or the HAL millisecond tick is at least 30,000.
+With the watchdog running and the tick below 30,000, the watchdog resets
+the board. This limits rapid reset loops during startup. The 32-bit tick
+also passes through this window on rollover. Host tests exercise the
+handler and flash repair with simulated faults.
 
 - [ ] Bench, no gas, no igniter: remove all power (also USB and the debug
   probe) within the first second after power-up, 100 times at varied moments.

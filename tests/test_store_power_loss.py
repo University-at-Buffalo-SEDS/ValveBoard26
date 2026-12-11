@@ -31,6 +31,8 @@ static struct { uint32_t ECCR; } registers;
 static struct { uint8_t bytes[4096], kind[512]; } now;
 static uint32_t buffered, irq_off, cache = 1; static bool nmi;
 volatile uint32_t g_watchdog_started;
+static uint32_t tick;
+static uint32_t HAL_GetTick(void) { return tick; }
 static void NVIC_SystemReset(void);
 static void NMI_Handler(void);
 static void ecc_clear(uint32_t flag) { registers.ECCR &= ~flag; }
@@ -164,8 +166,28 @@ int main(void)
 
 ECC = r'''
 #include <setjmp.h>
-static jmp_buf reset;
-static void NVIC_SystemReset(void) { longjmp(reset, 1); }
+#include <signal.h>
+#include <unistd.h>
+enum { PROCESSOR_RESET = 1, WATCHDOG_RESET = 2 };
+static sigjmp_buf reset;
+static void NVIC_SystemReset(void) { siglongjmp(reset, PROCESSOR_RESET); }
+static void watchdog(int signal_number) { (void)signal_number; siglongjmp(reset, WATCHDOG_RESET); }
+
+static void check_unhandled_nmi(uint32_t flags, uint32_t started, uint32_t uptime, int expected)
+{
+    registers.ECCR = flags;
+    g_watchdog_started = started;
+    tick = uptime;
+    int cause = sigsetjmp(reset, 1);
+    if (cause == 0) {
+        ualarm(250000, 0);
+        NMI_Handler();
+        assert(0);
+    }
+    ualarm(0, 0);
+    assert(cause == expected);
+}
+
 int main(void)
 {
     for (uint32_t i = 0; i < 4096; i++) now.bytes[i] = (uint8_t)(i * 7 + 1);
@@ -178,9 +200,14 @@ int main(void)
             for (uint32_t i = 0; i < n; i++) assert(got[i] == ((at + i) / 8U == b && (kind == 1 || b == 3) ? 0 : now.bytes[at + i]));
         }
     }
-    /* Any other NMI, also an ECC fault outside a store read: reset, at the latest by the running watchdog. */
-    registers.ECCR = 0U; if (!setjmp(reset)) { NMI_Handler(); assert(0); }
-    registers.ECCR = FLASH_ECCR_ECCD; if (!setjmp(reset)) { NMI_Handler(); assert(0); }
+    assert(signal(SIGALRM, watchdog) != SIG_ERR);
+    for (int ecc = 0; ecc < 2; ++ecc) {
+        uint32_t flags = ecc ? FLASH_ECCR_ECCD : 0U;
+        check_unhandled_nmi(flags, 0, 29999, PROCESSOR_RESET);
+        check_unhandled_nmi(flags, 0, 30000, PROCESSOR_RESET);
+        check_unhandled_nmi(flags, 1, 29999, WATCHDOG_RESET);
+        check_unhandled_nmi(flags, 1, 30000, PROCESSOR_RESET);
+    }
     return 0;
 }
 '''

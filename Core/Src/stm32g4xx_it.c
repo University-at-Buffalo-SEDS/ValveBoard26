@@ -77,8 +77,10 @@ void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
   if (storage_ecc_fault()) return;
-  /* Anything else: the watchdog resets the board; without one, reset here. */
-  if (g_watchdog_started == 0U) NVIC_SystemReset();
+  /* Anything else: reset now, not after up to 16 s with the outputs held and no
+   * ABORT. Soon after a start the watchdog does it, so that a lasting fault
+   * cannot reset the board in a fast loop. */
+  if (g_watchdog_started == 0U || HAL_GetTick() >= 30000U) NVIC_SystemReset();
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
    while (1)
