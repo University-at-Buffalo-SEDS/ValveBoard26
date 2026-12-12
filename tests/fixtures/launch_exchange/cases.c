@@ -9,7 +9,8 @@ static uint8_t admit(void *c, uint64_t s) { (void)c; (void)s; return 0; }
 static bool arm(void *c, uint64_t s, uint32_t t) { (void)c; if (!held) { posted = 1; at = t; seq = s; } return held; }
 static void disarm(void *c, uint64_t s) { (void)c; if (seq == s) posted = held = on = 0; }
 static uint8_t ran; static uint32_t old; static uint8_t since(void *c, uint64_t s, uint32_t *age) { (void)c; (void)s; *age = old; return ran; }
-static const lx_ab_board_t B = {0, admit, arm, disarm, since};
+static int kept; static void stop(void *c, uint64_t s) { if (seq == s) kept = 1; disarm(c, s); }
+static const lx_ab_board_t B = {.admit = admit, .arm = arm, .disarm = disarm, .stop = stop, .since = since};
 static void pump(lx_vb_t *v, lx_ab_t *a, uint32_t t, int lost) { lx_message_t o, r, x; lx_vb_service(v, t, &o); if (o.kind && !lost) { lx_ab_receive(a, &B, &o, t, &r); if (r.kind) lx_vb_receive(v, &r, t, &x); } lx_ab_service(a, t, &o); if (o.kind && !lost) { lx_vb_receive(v, &o, t, &x); if (x.kind) lx_ab_receive(a, &B, &x, t, &r); } }
 static void check(const char *n, int ok) { printf("%s: %s\n", n, ok ? "ok" : "FAIL"); fails += !ok; }
 static void clean(void) { posted = held = on = 0; seq = 0; at = 0; }
@@ -69,5 +70,16 @@ int main(void)
         lx_ab_t a = {.boot = 2}; clean(); ran = LX_SINCE_NO; held = 1; seq = 100; lx_message_t m = {.kind = LX_CANCEL, .stamp = 90, .boot = 1, .outcome = LX_ENDED}; lx_ab_receive(&a, &B, &m, 10, &r); const int other = held;
         m.stamp = 100; m.outcome = LX_PILOT_OPENED; lx_ab_receive(&a, &B, &m, 20, &r); const int opened = held; m.outcome = LX_ENDED; lx_ab_receive(&a, &B, &m, 30, &r);
         check("7 cancel after a restart", other && opened && !held && r.kind == LX_CANCELLED && r.igniter == LX_IGNITER_UNKNOWN); }
+    { /* 8: a cancel after Pilot opened ends the igniter only; the mark goes with VB's word that Pilot stayed closed */
+        lx_ab_t a = {.boot = 1, .state = LX_AB_ARMED, .stamp = 100, .igniter_at = 5000}; clean(); kept = 0; held = 1; seq = 100; lx_message_t m = {.kind = LX_CANCEL, .stamp = 100, .boot = 1, .outcome = LX_PILOT_OPENED}; lx_ab_receive(&a, &B, &m, 11000, &r); const int stopped = !held && kept;
+        a = (lx_ab_t){.boot = 1, .state = LX_AB_ARMED, .stamp = 100, .igniter_at = 5000}; kept = 0; held = 1; m.outcome = LX_ENDED; lx_ab_receive(&a, &B, &m, 9000, &r); check("8a cancel after Pilot opened keeps the mark", stopped && !held && !kept);
+        int good = 1; for (uint8_t o = LX_NONE; o <= LX_PILOT_OPENED; o++) { a = (lx_ab_t){.boot = 1, .state = LX_AB_ARMED, .stamp = 100, .igniter_at = 5000}; held = 1; lx_ab_cancel(&a, LX_IGNITER_OFF, 9900); m = (lx_message_t){.kind = LX_CANCELLED, .stamp = 100, .boot = 1, .outcome = o}; lx_ab_receive(&a, &B, &m, 9950, &r); good &= held == !(o == LX_DENIED || o == LX_ENDED) && !a.tell; }
+        check("8b AB's cancel: the mark goes only if Pilot never opened", good);
+        lx_vb_t v = {.boot = 1}; m = (lx_message_t){.kind = LX_CANCEL, .stamp = 100, .boot = 1}; lx_vb_receive(&v, &m, 0, &r); const int none = r.kind == LX_CANCELLED && r.outcome == LX_NONE; lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; v.outcome = LX_GO; lx_vb_receive(&v, &m, 9000, &r); const int ended = r.outcome == LX_ENDED;
+        lx_vb_start(&v, 100, 5000, 10000, 0); v.outcome = LX_GO; lx_vb_pilot_opened(&v); lx_vb_receive(&v, &m, 10001, &r); const int opened = r.outcome == LX_PILOT_OPENED; m.stamp = 99; lx_vb_receive(&v, &m, 10002, &r); check("8c VB's answer says what became of Pilot", none && ended && opened && r.outcome == LX_NONE); }
+    { /* 8d: Pilot's time seen from AB, for igniter off by hand without VB */
+        lx_ab_t a = {.state = LX_AB_ARMED, .igniter_at = 5000};
+        check("8d Pilot's time seen from AB", lx_ab_pilot(&a, 9399) == LX_PILOT_CLOSED && lx_ab_pilot(&a, 9400) == LX_PILOT_MAYBE && lx_ab_pilot(&a, 10599) == LX_PILOT_MAYBE && lx_ab_pilot(&a, 10600) == LX_PILOT_PAST);
+        a.state = LX_AB_NEVER_ARMED; check("8d a launch that was never armed has no Pilot", lx_ab_pilot(&a, 10600) == LX_PILOT_CLOSED); }
     printf("%d failed\n", fails); return fails != 0;
 }

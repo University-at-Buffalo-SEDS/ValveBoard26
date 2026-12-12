@@ -7,7 +7,7 @@ static void peer_disarm(void *c, uint64_t s) { (void)c; (void)s; }
 static uint8_t peer_since(void *c, uint64_t s, uint32_t *age) { (void)c; (void)s; (void)age; return LX_SINCE_YES; }
 static void peer_pass(void)
 {
-    static const lx_ab_board_t board = {0, peer_admit, peer_arm, peer_disarm, peer_since};
+    static const lx_ab_board_t board = {.admit = peer_admit, .arm = peer_arm, .disarm = peer_disarm, .stop = peer_disarm, .since = peer_since};
     const uint32_t now = (uint32_t)tx_time_get();
     for (unsigned i = 0U; i < 4U; ++i) {
         lx_message_t out, answer, again;

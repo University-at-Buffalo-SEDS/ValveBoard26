@@ -77,6 +77,8 @@ Messages repeat every 100 ms with fresh times.
 
 - Pilot opens only if the Actuator Board said "armed". Silence after that changes
   nothing; a stop or a restart it reports keeps Pilot closed.
+- CANCEL and CANCELLED from this board say whether Pilot opened. The Actuator Board
+  keeps its latch after Pilot opened and removes it when Pilot stayed closed.
 - Accepted limit after both boards confirm Launch. If the Valve Board loses its
   link, the Actuator Board can receive the operator's ABORT while the Valve Board
   receives neither the ABORT nor the Actuator Board's report. Pilot can then open

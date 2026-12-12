@@ -23,7 +23,7 @@ static uint8_t admit(void *c, uint64_t s) { (void)c; (void)s; return ab_refuses;
 static bool arm(void *c, uint64_t s, uint32_t at) { (void)c; (void)s; (void)at; return held; }
 static void disarm(void *c, uint64_t s) { (void)c; (void)s; }
 static uint8_t since(void *c, uint64_t s, uint32_t *age) { (void)c; (void)s; (void)age; return LX_SINCE_YES; }
-static const lx_ab_board_t ab_board = {0, admit, arm, disarm, since};
+static const lx_ab_board_t ab_board = {.admit = admit, .arm = arm, .disarm = disarm, .stop = disarm, .since = since};
 static uint64_t next_beat;
 static void to_ab(const lx_message_t *m) {
     lx_message_t answer, again;

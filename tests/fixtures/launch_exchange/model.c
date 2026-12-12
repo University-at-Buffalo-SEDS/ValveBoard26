@@ -14,7 +14,7 @@ static uint8_t admit(void *c, uint64_t s) { (void)c; return T > 5000 ? LX_TOO_OL
 static bool arm(void *c, uint64_t s, uint32_t at) { (void)c; if (aborted) return false; if (seq && seqstamp == s) return true; posted = 1; seqstamp = s; ign_at = at; return false; } /* the control task takes it later */
 static void disarm(void *c, uint64_t s) { (void)c; if (seqstamp == s) posted = seq = ign = 0; }
 static uint8_t since(void *c, uint64_t s, uint32_t *age) { (void)c; *age = T; return s < abstart ? LX_SINCE_NO : T > 5000 ? LX_SINCE_OVER : LX_SINCE_YES; }
-static const lx_ab_board_t B = {0, admit, arm, disarm, since};
+static const lx_ab_board_t B = {.admit = admit, .arm = arm, .disarm = disarm, .stop = disarm, .since = since};
 static unsigned long n[12], denied_no; static int trace; static lx_message_t o_;
 static void launch(unsigned long id, int fault) {
     memset(q, 0, sizeof q); nq[0] = nq[1] = 0; T = 0; const uint32_t bootV = V.boot ? V.boot : 1, bootA = A.boot ? A.boot : 1; V = (lx_vb_t){.boot = bootV}; /* AB keeps its memory of older launches */

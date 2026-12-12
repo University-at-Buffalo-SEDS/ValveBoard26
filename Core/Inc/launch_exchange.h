@@ -28,6 +28,9 @@
 #endif
 /* A cancel goes out every LX_PERIOD_MS until the igniter would be off, then every second. */
 #define LX_IGNITER_END_MS 10000U
+/* Pilot's time seen from AB, with the limit above and the oscillators. */
+#define LX_PILOT_AFTER_IGNITER_MS 5000U
+#define LX_PILOT_MARGIN_MS ((uint32_t)LX_CLOCK_LIMIT_MS + 100U)
 /* An igniter that was on by hand at any time from this long before the press still counts as on. */
 #define LX_BY_HAND_MS 20000U
 
@@ -101,12 +104,16 @@ typedef struct {
     lx_admit_t admit;
     bool (*arm)(void *context, uint64_t stamp, uint32_t igniter_at);
     void (*disarm)(void *context, uint64_t stamp);
+    void (*stop)(void *context, uint64_t stamp); /* disarm, but the automatic Aborts stay off */
     uint8_t (*since)(void *context, uint64_t stamp, uint32_t *age);
 } lx_ab_board_t;
 
 void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m, uint32_t now, lx_message_t *answer);
 /* The sequence of this stamp wants to switch the igniter on. Only after true, and under the same lock, may it do so:
  * from here on this launch says that the igniter was on. */
+enum { LX_PILOT_CLOSED, LX_PILOT_MAYBE, LX_PILOT_PAST };
+/* What AB can say about Pilot of an armed launch without VB. */
+uint8_t lx_ab_pilot(const lx_ab_t *a, uint32_t now);
 bool lx_ab_igniter_on(lx_ab_t *a, uint64_t stamp);
 /* Every switching by hand, at any time: before the output goes on, after it went off. */
 void lx_ab_by_hand(lx_ab_t *a, bool on, uint32_t now);

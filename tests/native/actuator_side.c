@@ -43,7 +43,7 @@ int actuator_deliver(const LinkPacket *p)
 }
 void actuator_run(uint64_t ms)
 {
-    static const lx_ab_board_t board = {0, admit, arm, disarm, since};
+    static const lx_ab_board_t board = {.admit = admit, .arm = arm, .disarm = disarm, .stop = disarm, .since = since};
     lx_message_t out;
     now = ms;
     for (unsigned i = 0; i < waiting; i++) {

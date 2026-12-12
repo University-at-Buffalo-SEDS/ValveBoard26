@@ -12,7 +12,7 @@ static uint8_t admit(void *c, uint64_t s) { (void)c; (void)s; return 0; }
 static bool arm(void *c, uint64_t s, uint32_t at) { (void)c; (void)s; held = true; due = at; return true; }
 static void disarm(void *c, uint64_t s) { (void)c; (void)s; held = false; }
 static uint8_t since(void *c, uint64_t s, uint32_t *age) { (void)c; (void)s; *age = (uint32_t)T; return LX_SINCE_YES; }
-static const lx_ab_board_t B = {0, admit, arm, disarm, since};
+static const lx_ab_board_t B = {.admit = admit, .arm = arm, .disarm = disarm, .stop = disarm, .since = since};
 static void send(int to, const lx_message_t *m)
 {
     if (!m->kind || rnd(100) < loss || nq == 512) return;
