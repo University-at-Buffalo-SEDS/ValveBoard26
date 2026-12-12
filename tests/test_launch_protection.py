@@ -37,6 +37,8 @@ static void go(uint64_t ms) { /* the boards' passes every 10 ms, the station's h
         now_ms += 10;
         if (next_beat && now_ms >= next_beat) { assert(thread_comm_note_groundstation_heartbeat(now_ms) == 0); next_beat += 500; }
         if (launch_link_service(5, (uint32_t)now_ms, &out)) to_ab(&out);
+        /* the Actuator Board's sequence switches the igniter on at its time and says "fired" */
+        if (ab.state == LX_AB_ARMED && !ab.fired && held && (int32_t)((uint32_t)now_ms - ab.igniter_at) >= 0) (void)lx_ab_igniter_on(&ab, ab.stamp);
         lx_ab_service(&ab, (uint32_t)now_ms, &out);
         if (out.kind && !silent) { assert(launch_link_receive(&out, (uint32_t)now_ms, &answer)); to_ab(&answer); }
         assert(thread_comm_launch_visit(pilot_pass, 0));
@@ -67,6 +69,7 @@ int main(int argc, char **argv) {
     else if (CASE("never_answers")) { silent = deaf = 1; press(10000); state_launch(10001); }
     else if (CASE("refuses")) { ab_refuses = LX_ABORT_LINK; press(10000); state_launch(10001); }
     else if (CASE("answer_lost")) { press(10000); state_launch(10001); go(10010); silent = 1; }
+    else if (CASE("fired_lost")) { press(10000); state_launch(10001); go(12000); silent = 1; } /* armed, then nothing from AB: no "fired" */
     else if (CASE("ab_stops")) { press(10000); state_launch(10001); go(12000); lx_ab_cancel(&ab, LX_IGNITER_OFF, (uint32_t)now_ms); }
     else if (CASE("confirmed") || reset) { if (reset == 1) silent = deaf = 1; press(10000); state_launch(10001); live = reset != 1; }
     else return 2;
@@ -99,7 +102,7 @@ int main(int argc, char **argv) {
 
 
 class LaunchProtectionTests(unittest.TestCase):
-    FAILED = ('state_only', 'too_old', 'never_answers', 'refuses', 'answer_lost', 'ab_stops', 'reset_waiting')
+    FAILED = ('state_only', 'too_old', 'never_answers', 'refuses', 'answer_lost', 'ab_stops', 'reset_waiting', 'fired_lost')
     THROUGH = ('confirmed', 'reset_confirmed')
     CAUSES = ('pressure', 'link', 'wire', 'station')
 

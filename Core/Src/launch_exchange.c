@@ -93,6 +93,8 @@ static void vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now)
     /* Once on stays on: a late copy can be older. */
     if (m->igniter == LX_IGNITER_YES || (same_boot && m->ab_state != LX_AB_UNKNOWN && v->igniter != LX_IGNITER_YES)) v->igniter = m->igniter;
     if (m->kind == LX_CANCELLED) v->cancel = false;
+    /* AB's own word that its sequence switched the igniter on for this launch: the only way to Pilot. */
+    if ((m->flags & LX_FIRED) && v->confirmed && m->boot == v->ab_boot && m->ab_state == LX_AB_ARMED) v->fired = true;
     if ((m->kind == LX_CANCEL || m->kind == LX_CANCELLED) && same_boot && m->igniter == LX_IGNITER_NO) v->ab_no = true;
     /* A later proof turns "ended" into "denied". */
     if (v->outcome == LX_ENDED && vb_never_fired(v, m)) v->outcome = LX_DENIED;
@@ -135,9 +137,14 @@ static void vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now)
 void lx_vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now, lx_message_t *answer)
 {
     memset(answer, 0, sizeof *answer);
+    const bool fired = v->fired;
     vb_receive(v, m, now);
     /* The answer says what became of Pilot, after this message. */
     if (m->kind == LX_CANCEL) *answer = (lx_message_t){.kind = LX_CANCELLED, .outcome = m->stamp == v->stamp ? v->outcome : LX_NONE, .stamp = m->stamp, .boot = v->boot};
+    /* VB's word that it has "fired", so that AB stops telling: at once the first time, later in each CONFIRM; once no
+     * CONFIRM goes out any more, to each "fired". Nobody answers this word. */
+    else if ((m->flags & LX_FIRED) && v->outcome != LX_NONE && m->stamp == v->stamp && (!fired || !vb_open(v)))
+        *answer = (lx_message_t){.kind = LX_REPORT, .outcome = v->outcome, .stamp = v->stamp, .boot = v->boot, .flags = LX_FIRED_SEEN};
 }
 
 void lx_vb_service(lx_vb_t *v, uint32_t now, lx_message_t *out)
@@ -147,16 +154,18 @@ void lx_vb_service(lx_vb_t *v, uint32_t now, lx_message_t *out)
         vb_end(v, NULL, v->reason != LX_OK ? v->reason : LX_BY_VB | LX_NO_ANSWER, now);
     if (v->outcome == LX_WAITING && reached(now, v->pilot_at)) vb_end(v, NULL, LX_BY_VB | LX_NO_ANSWER, now);
     /* Pilot not opened in time stays closed; the igniter is told to stop. */
-    if (v->outcome == LX_GO && reached(now, v->pilot_at + LX_PILOT_LATE_MS)) vb_end(v, NULL, LX_BY_VB | LX_TOO_LATE, now);
+    /* Without AB's "fired" by then it is the igniter that is missing. */
+    if (v->outcome == LX_GO && reached(now, v->pilot_at + LX_PILOT_LATE_MS)) vb_end(v, NULL, LX_BY_VB | (v->fired ? LX_TOO_LATE : LX_IGNITER_OFF), now);
     if ((!vb_open(v) && !v->cancel) || !reached(now, v->next)) return;
     *out = (lx_message_t){.kind = v->cancel ? LX_CANCEL : v->confirmed ? LX_CONFIRM : LX_COMMAND, .outcome = v->outcome,
-                          .reason = v->cancel ? v->reason : LX_OK, .stamp = v->stamp, .boot = v->boot, .igniter_in = until(v->igniter_at, now)};
+                          .reason = v->cancel ? v->reason : LX_OK, .stamp = v->stamp, .boot = v->boot, .igniter_in = until(v->igniter_at, now),
+                          .flags = v->fired ? LX_FIRED_SEEN : 0U}; /* the CONFIRM, which still finds a restart of AB, also says "I have it" */
     v->next = now + (v->cancel && reached(now, v->igniter_at + LX_IGNITER_END_MS) ? 1000U : LX_PERIOD_MS);
 }
 
 bool lx_vb_pilot_due(const lx_vb_t *v, uint32_t now)
 {
-    return v->outcome == LX_GO && reached(now, v->pilot_at + v->late) && !reached(now, v->pilot_at + LX_PILOT_LATE_MS);
+    return v->outcome == LX_GO && v->fired && reached(now, v->pilot_at + v->late) && !reached(now, v->pilot_at + LX_PILOT_LATE_MS);
 }
 void lx_vb_pilot_opened(lx_vb_t *v) { if (v->outcome == LX_GO) v->outcome = LX_PILOT_OPENED; }
 
@@ -172,7 +181,7 @@ void lx_vb_report(const lx_vb_t *v, lx_message_t *out)
 static void ab_answer(const lx_ab_t *a, uint8_t kind, uint32_t now, lx_message_t *out)
 {
     *out = (lx_message_t){.kind = kind, .reason = a->reason, .ab_state = a->state, .igniter = a->igniter,
-                          .stamp = a->stamp, .boot = a->boot, .igniter_in = until(a->igniter_at, now)};
+                          .stamp = a->stamp, .boot = a->boot, .igniter_in = until(a->igniter_at, now), .flags = a->fired ? LX_FIRED : 0U};
 }
 
 /* age: of the press, as far as it is known. */
@@ -204,6 +213,8 @@ static void ab_end(lx_ab_t *a, uint8_t reason)
 void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m, uint32_t now, lx_message_t *answer)
 {
     memset(answer, 0, sizeof *answer);
+    if ((m->flags & LX_FIRED_SEEN) && a->state != LX_AB_UNKNOWN && m->stamp == a->stamp) a->fired_tell = false;
+    if (m->kind == LX_REPORT) return;
     if (m->kind != LX_COMMAND && m->kind != LX_CONFIRM && m->kind != LX_CANCEL && m->kind != LX_CANCELLED) return;
     if (m->kind == LX_CANCELLED) {
         if (a->state == LX_AB_UNKNOWN || m->stamp != a->stamp) return;
@@ -275,6 +286,9 @@ bool lx_ab_igniter_on(lx_ab_t *a, uint64_t stamp)
 {
     if (a->state != LX_AB_ARMED || a->over || a->stamp != stamp) return false;
     a->igniter = LX_IGNITER_YES;
+    /* Told at once: the igniter goes on at or after its time. */
+    a->fired = a->fired_tell = true;
+    a->next = a->igniter_at;
     return true;
 }
 
@@ -296,9 +310,18 @@ void lx_ab_cancel(lx_ab_t *a, uint8_t reason, uint32_t now)
 void lx_ab_service(lx_ab_t *a, uint32_t now, lx_message_t *out)
 {
     memset(out, 0, sizeof *out);
-    if (!a->tell || !reached(now, a->next)) return;
-    ab_answer(a, LX_CANCEL, now, out);
-    a->next = now + (reached(now, a->igniter_at + LX_IGNITER_END_MS) ? 1000U : LX_PERIOD_MS);
+    if (a->tell) {
+        if (!reached(now, a->next)) return;
+        ab_answer(a, LX_CANCEL, now, out);
+        a->next = now + (reached(now, a->igniter_at + LX_IGNITER_END_MS) ? 1000U : LX_PERIOD_MS);
+        return;
+    }
+    /* "Fired" again only after SEDSnet gave up delivering it and VB has not said that it knows. */
+    if (!a->fired_tell || a->over) return;
+    if (a->delivering) { a->next = now + LX_FIRED_WAIT_MS; return; }
+    if (!reached(now, a->next)) return;
+    ab_answer(a, LX_CONFIRMED, now, out);
+    a->next = now + LX_FIRED_WAIT_MS;
 }
 
 void lx_ab_query(lx_ab_t *a, const lx_ab_board_t *board, uint64_t stamp, uint32_t now, lx_message_t *out)
@@ -307,7 +330,7 @@ void lx_ab_query(lx_ab_t *a, const lx_ab_board_t *board, uint64_t stamp, uint32_
         /* A CONFIRM would now be too late. */
         if (a->state == LX_AB_NEVER_ARMED && !a->over && reached(now, a->igniter_at)) { board->disarm(board->context, stamp); ab_end(a, LX_BY_AB | LX_TOO_LATE); }
         ab_answer(a, LX_REPORT, now, out);
-        out->flags = a->tell ? LX_CANCEL_OPEN : 0U;
+        out->flags |= a->tell ? LX_CANCEL_OPEN : 0U;
         if (!a->over && a->igniter == LX_IGNITER_NO) out->igniter = LX_IGNITER_UNKNOWN;
         return;
     }

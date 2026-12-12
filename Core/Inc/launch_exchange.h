@@ -10,10 +10,14 @@
  *   AB -> VB  ACCEPTED   accepted and igniter in y ms, or refused with a reason
  *   VB -> AB  CONFIRM    repeated until Pilot is due
  *   AB -> VB  CONFIRMED  AB's state of this launch
+ *   AB -> VB  CONFIRMED  with LX_FIRED: the sequence switched the igniter on, sent at once
+ *   VB -> AB  REPORT     with LX_FIRED_SEEN: VB has it; AB stops telling
  *   CANCEL is sent by either board until the other answers CANCELLED.
  *
  * AB fires only after a CONFIRM that came before the igniter was due. VB opens
- * Pilot only after AB said "armed". Silence after that changes nothing.
+ * Pilot only after AB said "armed" and then "fired" for this launch: never one without
+ * the other. Without "fired" by Pilot's late limit Pilot stays closed and the igniter is
+ * told to stop.
  * All times are the board's own wrapping ms tick. AB counts from VB's x, so the
  * boards need no equal clocks. */
 #define LX_VERSION 1U
@@ -54,6 +58,12 @@ enum { LX_OK, LX_TOO_OLD, LX_ABORT_OPERATOR, LX_ABORT_LINK, LX_ABORT_PRESSURE, L
 #define LX_BY_AB 0x20U
 /* Flags byte of a report: the other board has not answered this board's cancel. */
 #define LX_CANCEL_OPEN 1U
+/* AB -> VB: the launch sequence switched the igniter on for this launch (never by hand). */
+#define LX_FIRED 2U
+/* VB -> AB: VB has AB's "fired". */
+#define LX_FIRED_SEEN 4U
+/* AB tells "fired" again only this long after SEDSnet stopped delivering its last message (gave up) without VB's word. */
+#define LX_FIRED_WAIT_MS 300U
 
 typedef struct {
     uint8_t kind, outcome, reason, ab_state, igniter;
@@ -77,13 +87,15 @@ typedef struct {
     bool confirmed; /* a CONFIRM may have left this board */
     bool cancel;    /* CANCEL not answered yet */
     bool ab_no;     /* AB said "igniter was never on" when this launch was over for it */
+    bool fired;     /* AB said its sequence switched the igniter on for this launch */
 } lx_vb_t;
 
 void lx_vb_start(lx_vb_t *v, uint64_t stamp, uint32_t igniter_at, uint32_t pilot_at, uint32_t now);
 void lx_vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now, lx_message_t *answer);
 /* This board stops the launch: ABORT, or its own abort before it heard "armed". */
 void lx_vb_cancel(lx_vb_t *v, uint8_t reason, uint32_t now);
-/* Every control pass. out->kind is 0 when nothing is due for AB. */
+/* Every control pass. out->kind is 0 when nothing is due for AB. Without AB's "fired" by LX_PILOT_LATE_MS
+ * after Pilot's time the launch ends with LX_BY_VB | LX_IGNITER_OFF. */
 void lx_vb_service(lx_vb_t *v, uint32_t now, lx_message_t *out);
 /* Pilot is due and may open. The caller opens it and then calls lx_vb_pilot_opened. */
 bool lx_vb_pilot_due(const lx_vb_t *v, uint32_t now);
@@ -100,6 +112,8 @@ typedef struct {
     bool over; /* the current launch can no longer start or go on */
     bool tell; /* CANCEL not answered yet */
     bool staged; /* the sequence went to the control owner with igniter_at: it no longer moves */
+    bool fired, fired_tell; /* the sequence switched the igniter on; VB has not said that it knows */
+    bool delivering; /* set by the caller before lx_ab_service: SEDSnet still delivers this board's last message */
 } lx_ab_t;
 
 /* The board's own checks for a new launch: 0, or the reason to refuse it. */

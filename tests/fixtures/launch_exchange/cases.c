@@ -92,6 +92,7 @@ int main(void)
         m.kind = LX_CONFIRMED; m.ab_state = LX_AB_ARMED; m.igniter_in = 4500; lx_vb_receive(&v, &m, 540, &x); /* 40 ms */
         m.igniter_in = 600; lx_vb_receive(&v, &m, 4470, &x); /* recent: 70 ms, replaces the older bound */
         m.igniter_in = 300; lx_vb_receive(&v, &m, 4740, &x); /* recent: 40 ms */
+        v.fired = true; /* AB said "fired" (case 11) */
         check("9b Pilot 5 s after the latest igniter time", v.outcome == LX_GO && v.late == 40 && !lx_vb_pilot_due(&v, 10039) && lx_vb_pilot_due(&v, 10040));
         v = (lx_vb_t){.boot = 1}; lx_vb_start(&v, 100, 5000, 10000, 0); m = (lx_message_t){.kind = LX_ACCEPTED, .stamp = 100, .boot = 1, .igniter_in = 4960, .ab_state = LX_AB_NEVER_ARMED, .igniter = LX_IGNITER_NO};
         lx_vb_receive(&v, &m, 300, &x); /* 260 ms */ check("9c an answer above the limit is not taken", !v.confirmed && v.reason == (LX_BY_VB | LX_CLOCK)); }
@@ -99,9 +100,36 @@ int main(void)
         lx_ab_t a = {.boot = 1, .state = LX_AB_ARMED, .stamp = 100, .igniter_at = 5000};
         const int in_time = !lx_ab_igniter_late(&a, 5000 + LX_IGNITER_LATE_MS - 1); const int late = lx_ab_igniter_late(&a, 5000 + LX_IGNITER_LATE_MS);
         check("10a igniter late", in_time && late && LX_IGNITER_LATE_MS + LX_CLOCK_LIMIT_MS <= 500);
-        lx_vb_t v = {.boot = 1}; lx_message_t o; lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; v.outcome = LX_GO; v.late = 30;
+        lx_vb_t v = {.boot = 1}; lx_message_t o; lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; v.outcome = LX_GO; v.late = 30; v.fired = true; /* AB said "fired": Pilot itself is late */
         const int due = lx_vb_pilot_due(&v, 10000 + LX_PILOT_LATE_MS - 1); const int gone = !lx_vb_pilot_due(&v, 10000 + LX_PILOT_LATE_MS);
         lx_vb_service(&v, 10000 + LX_PILOT_LATE_MS, &o);
         check("10b Pilot late: stays closed, the igniter is told to stop", due && gone && v.outcome == LX_ENDED && v.reason == (LX_BY_VB | LX_TOO_LATE) && o.kind == LX_CANCEL && LX_PILOT_LATE_MS <= 500 && LX_PILOT_LATE_MS > LX_CLOCK_LIMIT_MS); }
+    { /* 11: Pilot only after AB's own "fired" for this launch; never one without the other */
+        lx_vb_t v; lx_message_t o, m = {.kind = LX_CONFIRMED, .stamp = 100, .boot = 1, .ab_state = LX_AB_ARMED, .igniter = LX_IGNITER_YES, .flags = LX_FIRED};
+#define GO(v) (lx_vb_start(&(v), 100, 5000, 10000, 0), (v).confirmed = true, (v).ab_boot = 1, (v).outcome = LX_GO, (v).late = 30)
+        GO(v); const int not_yet = !lx_vb_pilot_due(&v, 10030) && !lx_vb_pilot_due(&v, 10499); lx_vb_service(&v, 10000 + LX_PILOT_LATE_MS, &o);
+        check("11a no \"fired\": Pilot stays closed, the igniter is told to stop", not_yet && v.outcome == LX_ENDED && v.reason == (LX_BY_VB | LX_IGNITER_OFF) && o.kind == LX_CANCEL);
+        GO(v); lx_vb_receive(&v, &m, 5010, &x); const int acked = x.kind == LX_REPORT && (x.flags & LX_FIRED_SEEN) && x.stamp == 100;
+        lx_vb_receive(&v, &m, 5050, &x); const int once = x.kind == 0; /* the next CONFIRM says it */
+        lx_vb_service(&v, 5100, &o); check("11b \"fired\" in time: Pilot at its time, VB says at once and in each CONFIRM that it has it", acked && once && o.kind == LX_CONFIRM && (o.flags & LX_FIRED_SEEN) && !lx_vb_pilot_due(&v, 10029) && lx_vb_pilot_due(&v, 10030));
+        int good = 1; for (uint32_t t = 10030; t < 10000 + LX_PILOT_LATE_MS; t += 7) { GO(v); good &= !lx_vb_pilot_due(&v, t); lx_vb_receive(&v, &m, t, &x); good &= lx_vb_pilot_due(&v, t); }
+        check("11c \"fired\" that comes late but before the limit always opens Pilot at once", good);
+        GO(v); m.stamp = 99; lx_vb_receive(&v, &m, 6000, &x); m.stamp = 100; m.boot = 2; lx_vb_receive(&v, &m, 6001, &x); const int other = !lx_vb_pilot_due(&v, 10100);
+        GO(v); m.boot = 1; m.flags = 0; lx_vb_receive(&v, &m, 6000, &x); check("11d \"fired\" of another launch or boot, or \"igniter yes\" alone, opens nothing", other && !lx_vb_pilot_due(&v, 10100));
+        lx_ab_t a = {.boot = 1}; clean(); held = 1; m = (lx_message_t){.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &m, 0, &r); m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 20, &r);
+        lx_ab_service(&a, 5000, &o); const int quiet = o.kind == 0 && !(r.flags & LX_FIRED); const int on_ok = may(&a, 100); lx_ab_service(&a, 5000, &o);
+        const int told = on_ok && o.kind == LX_CONFIRMED && (o.flags & LX_FIRED) && o.stamp == 100;
+        a.delivering = true; int resent = 0; for (uint32_t t = 5001; t < 7000; t++) { lx_ab_service(&a, t, &o); resent += o.kind != 0; }
+        /* the wait counts from the last pass that still saw the delivery (6999) */
+        a.delivering = false; lx_ab_service(&a, 6999 + LX_FIRED_WAIT_MS - 1, &o); const int waits = o.kind == 0; lx_ab_service(&a, 6999 + LX_FIRED_WAIT_MS, &o); const int again = o.kind == LX_CONFIRMED && (o.flags & LX_FIRED);
+        m = (lx_message_t){.kind = LX_REPORT, .stamp = 100, .boot = 1, .flags = LX_FIRED_SEEN}; lx_ab_receive(&a, &B, &m, 7400, &r); int after = 0; for (uint32_t t = 7400; t < 9000; t++) { lx_ab_service(&a, t, &o); after += o.kind != 0; }
+        check("11e AB tells \"fired\" at once, again only after delivery gave up, never after VB's word", quiet && told && !resent && waits && again && r.kind == 0 && !after);
+        a = (lx_ab_t){.boot = 1}; m = (lx_message_t){.kind = LX_COMMAND, .stamp = 200, .boot = 1, .igniter_in = 5000}; by_hand(&a, true, 0); lx_ab_receive(&a, &B, &m, 10, &r); by_hand(&a, false, 20); m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 30, &r);
+        lx_ab_service(&a, 6000, &o); check("11f the igniter by hand is no \"fired\"", r.igniter == LX_IGNITER_YES && !(r.flags & LX_FIRED) && o.kind == 0);
+        a = (lx_ab_t){.boot = 1}; m.kind = LX_COMMAND; m.stamp = 300; lx_ab_receive(&a, &B, &m, 0, &r); m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 10, &r); (void)may(&a, 300); lx_ab_cancel(&a, LX_ABORT_OPERATOR, 5001);
+        lx_ab_service(&a, 5001, &o); check("11g after AB's own cancel only the cancel goes out", o.kind == LX_CANCEL);
+        m = (lx_message_t){.kind = LX_CANCELLED, .stamp = 300, .boot = 1, .outcome = LX_ENDED}; lx_ab_receive(&a, &B, &m, 5002, &r); lx_ab_service(&a, 6000, &o); check("11g and then nothing", o.kind == 0);
+#undef GO
+    }
     printf("%d failed\n", fails); return fails != 0;
 }

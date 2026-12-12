@@ -73,17 +73,26 @@ Messages repeat every 100 ms with fresh times.
 | ACCEPTED | Actuator Board | accepted and igniter in y ms, or refused with a reason |
 | CONFIRM | Valve Board | repeated until Pilot is due |
 | CONFIRMED | Actuator Board | its state: armed, or why not |
+| CONFIRMED with FIRED | Actuator Board | its sequence switched the igniter on for this Launch; sent at once, again only after SEDSnet gave up delivering it |
+| REPORT with FIRED_SEEN | Valve Board | it has "fired"; also in every later CONFIRM. The Actuator Board stops telling |
 | CANCEL, CANCELLED | either | repeated until the other board answers |
 
-- Pilot opens only if the Actuator Board said "armed". Silence after that changes
-  nothing; a stop or a restart it reports keeps Pilot closed.
+- Pilot opens only after the Actuator Board said "armed" and then "fired" for this
+  Launch (its own sequence switched the igniter on, never by hand; same boot). "Fired"
+  that arrives by Pilot's time opens Pilot at its time; one that arrives later opens
+  Pilot on its arrival, up to 500 ms after Pilot's time (10.5 s after the press).
+  Without it by then Pilot stays closed, the Launch ends with reason `IGNITER_OFF`
+  from this board (0x1f) and a CANCEL switches the igniter off (approved by Rylan
+  2026-12-12: never one without the other). A stop or a restart the Actuator Board
+  reports keeps Pilot closed.
 - CANCEL and CANCELLED from this board say whether Pilot opened. The Actuator Board
   keeps its latch after Pilot opened and removes it when Pilot stayed closed.
-- Accepted limit after both boards confirm Launch. If the Valve Board loses its
-  link, the Actuator Board can receive the operator's ABORT while the Valve Board
-  receives neither the ABORT nor the Actuator Board's report. Pilot can then open
-  with the igniter off. The Pair5 host simulation recorded this in `abortcut 31`
-  and `mix 1355`. An ABORT press and receipt at each board are separate events.
+- If the Valve Board loses its link, the Actuator Board can receive the operator's
+  ABORT while the Valve Board receives neither the ABORT nor any report. Pilot stays
+  closed because "fired" never came (the Pair5 cases `abortcut 31` and `mix 1355`
+  opened Pilot before this rule). The other way round, a lost "fired" leaves the
+  igniter alone: over the radio and bus alone a last message can always be lost; only a
+  hardware signal from the igniter output to the Valve Board would remove that.
 - "Armed" sets the launch latch, which switches the automatic Aborts and the
   overpressure relief off until a reset. Without it both stay on, also while the
   station is in flight state Launch.
