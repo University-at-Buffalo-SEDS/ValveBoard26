@@ -38,7 +38,7 @@ static void go(uint64_t ms) { /* the boards' passes every 10 ms, the station's h
         if (next_beat && now_ms >= next_beat) { assert(thread_comm_note_groundstation_heartbeat(now_ms) == 0); next_beat += 500; }
         if (launch_link_service(5, (uint32_t)now_ms, &out)) to_ab(&out);
         /* the Actuator Board's sequence switches the igniter on at its time and says "fired" */
-        if (ab.state == LX_AB_ARMED && !ab.fired && held && (int32_t)((uint32_t)now_ms - ab.igniter_at) >= 0) (void)lx_ab_igniter_on(&ab, ab.stamp);
+        if (ab.state == LX_AB_ARMED && !ab.fired && held && (int32_t)((uint32_t)now_ms - ab.igniter_at) >= 0) (void)lx_ab_igniter_on(&ab, ab.stamp, (uint32_t)now_ms);
         lx_ab_service(&ab, (uint32_t)now_ms, &out);
         if (out.kind && !silent) { assert(launch_link_receive(&out, (uint32_t)now_ms, &answer)); to_ab(&answer); }
         assert(thread_comm_launch_visit(pilot_pass, 0));

@@ -53,6 +53,6 @@ void actuator_run(uint64_t ms)
     }
     waiting = 0;
     lx_ab_service(&ab, (uint32_t)now, &out); send(&out);
-    if (held && !igniter_at && (int32_t)((uint32_t)now - due) >= 0 && lx_ab_igniter_on(&ab, ab.stamp)) igniter_at = now;
+    if (held && !igniter_at && (int32_t)((uint32_t)now - due) >= 0 && lx_ab_igniter_on(&ab, ab.stamp, (uint32_t)now)) igniter_at = now;
 }
 uint64_t actuator_igniter_at(void) { return igniter_at; }

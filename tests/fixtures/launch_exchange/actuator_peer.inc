@@ -17,7 +17,7 @@ static void peer_pass(void)
         if (answer.kind != 0U) assert(launch_link_receive(&answer, now, &again));
     }
     /* Its sequence switches the igniter on at its time and tells this board at once ("fired"), as the real board does. */
-    if (peer.state == LX_AB_ARMED && !peer.fired && (int32_t)(now - peer.igniter_at) >= 0) (void)lx_ab_igniter_on(&peer, peer.stamp);
+    if (peer.state == LX_AB_ARMED && !peer.fired && (int32_t)(now - peer.igniter_at) >= 0) (void)lx_ab_igniter_on(&peer, peer.stamp, now);
     lx_message_t told, ack;
     lx_ab_service(&peer, now, &told);
     if (told.kind != 0U && launch_link_receive(&told, now, &ack) && ack.kind != 0U) lx_ab_receive(&peer, &board, &ack, now, &told);

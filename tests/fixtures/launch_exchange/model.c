@@ -43,10 +43,10 @@ static void launch(unsigned long id, int fault) {
         if (runA && posted && rnd(3) == 0) { posted = 0; seq = 1; }
         /* as launch_link.c: a late igniter stays off and ends the launch */
         if (runA && seq && !ign && A.state == LX_AB_ARMED && !A.over && A.stamp == seqstamp && lx_ab_igniter_late(&A, tickA)) { lx_ab_cancel(&A, LX_TOO_LATE, tickA); posted = seq = 0; }
-        if (runA && seq && !ign && (int32_t)(tickA - ign_at) >= 0 && (int32_t)(tickA - ign_at) < 10000 && lx_ab_igniter_on(&A, seqstamp)) { ign = 1; if (on < 0) on = (int)T; everon = 1; if (tickA - ign_at > 20) late = 1; }
+        if (runA && seq && !ign && (int32_t)(tickA - ign_at) >= 0 && (int32_t)(tickA - ign_at) < 10000 && lx_ab_igniter_on(&A, seqstamp, tickA)) { ign = 1; if (on < 0) on = (int)T; everon = 1; if (tickA - ign_at > 20) late = 1; }
         if (runA && seq && (int32_t)(tickA - ign_at) >= 10000) { seq = ign = 0; off_by_rule = 1; }
         if (runV) { lx_vb_service(&V, tickV, &o); send(1, &o); } if (runA) { lx_ab_service(&A, tickA, &o); send(0, &o); }
-        if (runV && lx_vb_pilot_due(&V, tickV)) { pilot = (int)T; pilot_without = !ign; report_late = (int32_t)(tickV - V.pilot_at) > (int32_t)V.late + 1; lx_vb_pilot_opened(&V); }
+        if (runV && lx_vb_pilot_due(&V, tickV)) { pilot = (int)T; pilot_without = !ign; report_late = (int32_t)(tickV - V.pilot_at) > (int32_t)V.late + (int32_t)V.fired_late + 1; lx_vb_pilot_opened(&V); }
         if (T == ask || T == 39999) { lx_ab_query(&A, &B, stamp, tickA, &o); if (o.igniter == LX_IGNITER_NO) said_no = 1; } /* the station asks AB */
         if (started && V.stamp == stamp) { lx_vb_report(&V, &o); if (o.igniter == LX_IGNITER_NO) said_no = 1; }
         if (said_no && everon) { printf("launch %lu event %d at %u: \"igniter no\" is wrong at %u\n", id, ev, when, T); exit(1); }
@@ -64,9 +64,10 @@ static void launch(unsigned long id, int fault) {
     if (pilot >= 0 && pilot_without) { n[cause == 1 ? 5 : cause == 7 ? 6 : cause == 4 ? 7 : 4]++; if (cause != 1 && cause != 7 && cause != 4 && !hungA && !hungV) { printf("launch %lu event %d at %u: igniter off when Pilot opened\n", id, ev, when); exit(1); } }
     if (V.cancel || A.tell) { if (ev != 2 && ev != 1) { printf("launch %lu event %d: cancel never answered\n", id, ev); exit(1); } }
     if (V.outcome == LX_WAITING || V.outcome == LX_GO) { printf("launch %lu: left open\n", id); exit(1); }
-    /* Igniter to Pilot: 5 s on the Valve Board's clock, up to LX_CLOCK_LIMIT_MS longer; boards 1 % apart. AB's "fired" that came
-     * after that time opens Pilot on its arrival, at most LX_PILOT_LATE_MS after Pilot's time. */
-    if (pilot >= 0 && on >= 0 && !hungA && !hungV && (pilot - on < 5000 - 150 || pilot - on > 5000 + (report_late ? (int)LX_PILOT_LATE_MS : LX_CLOCK_LIMIT_MS) + 150)) { printf("launch %lu event %d at %u: igniter %d Pilot %d\n", id, ev, when, on, pilot); exit(1); }
+    /* Igniter to Pilot: 5 s on the Valve Board's clock, up to LX_CLOCK_LIMIT_MS longer; boards 1 % apart. Never shorter, also when a
+     * control task stood still (AB's "fired" says how late it fired). AB's "fired" that came after that time opens Pilot on its
+     * arrival, at most LX_PILOT_LATE_MS after Pilot's time; a Valve Board that stood still may open later. */
+    if (pilot >= 0 && on >= 0 && (pilot - on < 5000 - 150 || (!hungV && pilot - on > 5000 + (report_late ? (int)LX_PILOT_LATE_MS : LX_CLOCK_LIMIT_MS) + 150))) { printf("launch %lu event %d at %u: igniter %d Pilot %d\n", id, ev, when, on, pilot); exit(1); }
     if (on > 5000 + LX_CLOCK_LIMIT_MS + 150 && !hungA) { printf("launch %lu event %d at %u: igniter at %d\n", id, ev, when, on); exit(1); }
     if (!fault) { if (pilot < 0 || on < 0 || abs(on - 5000) > 120 || abs(pilot - 10000) > 110 || V.outcome != LX_PILOT_OPENED) { printf("launch %lu: good launch lost or off: igniter %d Pilot %d\n", id, on, pilot); exit(1); } }
     if (ign || seq) { printf("launch %lu: igniter still on\n", id); exit(1); } (void)off_by_rule;

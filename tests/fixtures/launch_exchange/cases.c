@@ -2,7 +2,7 @@
 #include "launch_exchange.h"
 #include <stdio.h>
 #include <string.h>
-#define may lx_ab_igniter_on
+#define may(a, s) lx_ab_igniter_on(a, s, 0U) /* now 0: before every igniter time here */
 #define by_hand lx_ab_by_hand
 static int posted, held, fails, on; static uint32_t at; static uint64_t seq;
 static uint8_t admit(void *c, uint64_t s) { (void)c; (void)s; return 0; }
@@ -119,9 +119,9 @@ int main(void)
         lx_ab_t a = {.boot = 1}; clean(); held = 1; m = (lx_message_t){.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &m, 0, &r); m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 20, &r);
         lx_ab_service(&a, 5000, &o); const int quiet = o.kind == 0 && !(r.flags & LX_FIRED); const int on_ok = may(&a, 100); lx_ab_service(&a, 5000, &o);
         const int told = on_ok && o.kind == LX_CONFIRMED && (o.flags & LX_FIRED) && o.stamp == 100;
-        a.delivering = true; int resent = 0; for (uint32_t t = 5001; t < 7000; t++) { lx_ab_service(&a, t, &o); resent += o.kind != 0; }
-        /* the wait counts from the last pass that still saw the delivery (6999) */
-        a.delivering = false; lx_ab_service(&a, 6999 + LX_FIRED_WAIT_MS - 1, &o); const int waits = o.kind == 0; lx_ab_service(&a, 6999 + LX_FIRED_WAIT_MS, &o); const int again = o.kind == LX_CONFIRMED && (o.flags & LX_FIRED);
+        /* delivered or still on its way, answered or not: no repeat; only SEDSnet's giving up brings one */
+        int resent = 0; for (uint32_t t = 5001; t < 7000; t++) { lx_ab_service(&a, t, &o); resent += o.kind != 0; }
+        const int waits = 1; a.gave_up = true; lx_ab_service(&a, 7000, &o); const int again = o.kind == LX_CONFIRMED && (o.flags & LX_FIRED) && !a.gave_up;
         m = (lx_message_t){.kind = LX_REPORT, .stamp = 100, .boot = 1, .flags = LX_FIRED_SEEN}; lx_ab_receive(&a, &B, &m, 7400, &r); int after = 0; for (uint32_t t = 7400; t < 9000; t++) { lx_ab_service(&a, t, &o); after += o.kind != 0; }
         check("11e AB tells \"fired\" at once, again only after delivery gave up, never after VB's word", quiet && told && !resent && waits && again && r.kind == 0 && !after);
         a = (lx_ab_t){.boot = 1}; m = (lx_message_t){.kind = LX_COMMAND, .stamp = 200, .boot = 1, .igniter_in = 5000}; by_hand(&a, true, 0); lx_ab_receive(&a, &B, &m, 10, &r); by_hand(&a, false, 20); m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 30, &r);
@@ -131,5 +131,34 @@ int main(void)
         m = (lx_message_t){.kind = LX_CANCELLED, .stamp = 300, .boot = 1, .outcome = LX_ENDED}; lx_ab_receive(&a, &B, &m, 5002, &r); lx_ab_service(&a, 6000, &o); check("11g and then nothing", o.kind == 0);
 #undef GO
     }
+    { /* 12: review 2026-12-12 */
+        lx_vb_t v; lx_message_t o, m = {.kind = LX_CONFIRMED, .stamp = 100, .boot = 1, .ab_state = LX_AB_ARMED, .igniter = LX_IGNITER_YES, .flags = LX_FIRED};
+        int good = 1;
+        for (uint32_t t = 9990; t < 10000 + LX_PILOT_LATE_MS; t += 37) { /* AB's "armed" answers all lost; its "fired" comes at t */
+            lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; v.late = 30;
+            for (uint32_t s = 5000; s < t; s += 10) lx_vb_service(&v, s, &o);
+            lx_vb_receive(&v, &m, t, &x); good &= v.outcome == LX_GO && lx_vb_pilot_due(&v, t > 10030 ? t : 10030); }
+        check("12a \"fired\" in time opens Pilot also when no \"armed\" came before", good);
+        lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; for (uint32_t s = 5000; s <= 10000 + LX_PILOT_LATE_MS; s += 10) lx_vb_service(&v, s, &o);
+        check("12a no word at all: ended at Pilot's limit", v.outcome == LX_ENDED);
+        /* AB's control task ran 240 ms late over the igniter: "fired" says so, Pilot waits as much longer */
+        lx_ab_t a = {.boot = 1}; clean(); held = 1; lx_message_t c = {.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &c, 0, &r); c.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &c, 20, &r);
+        (void)lx_ab_igniter_on(&a, 100, 5240); lx_ab_service(&a, 5240, &o); const int says = o.fired_late == 240;
+        uint8_t buf[LX_SIZE]; lx_encode(&o, buf); lx_message_t d; const int wire = lx_decode(&d, buf, LX_SIZE) && d.fired_late == 240;
+        lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; v.outcome = LX_GO; v.late = 30; lx_vb_receive(&v, &d, 5300, &x);
+        check("12b a late igniter: Pilot 5 s after it, never sooner", says && wire && !lx_vb_pilot_due(&v, 10269) && lx_vb_pilot_due(&v, 10270));
+        lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; v.outcome = LX_GO; m.boot = 2; lx_vb_receive(&v, &m, 6000, &x);
+        check("12c a \"fired\" VB does not take gets no word", !v.fired && x.kind == 0); m.boot = 1;
+        a = (lx_ab_t){.boot = 1}; clean(); held = 1; c.kind = LX_COMMAND; lx_ab_receive(&a, &B, &c, 0, &r); c.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &c, 20, &r); (void)lx_ab_igniter_on(&a, 100, 5000); lx_ab_service(&a, 5000, &o);
+        const uint32_t past = 5000 + LX_PILOT_AFTER_IGNITER_MS + LX_PILOT_LATE_MS + LX_PILOT_CLOCKS_MS;
+        a.gave_up = true; lx_ab_service(&a, past - 1, &o); const int before = o.kind == LX_CONFIRMED; a.gave_up = true; lx_ab_service(&a, past, &o);
+        check("12d no \"fired\" repeats after Pilot's latest time", before && o.kind == 0);
+        /* after a launch the board does not stay "running" forever: 25 days on, a new Launch and the hand work as normal */
+        a = (lx_ab_t){.boot = 1}; clean(); held = 1; c.kind = LX_COMMAND; lx_ab_receive(&a, &B, &c, 0, &r); c.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &c, 20, &r); (void)lx_ab_igniter_on(&a, 100, 5000);
+        for (uint32_t t = 5000; t <= 5000 + LX_IGNITER_END_MS; t += 10) lx_ab_service(&a, t, &o);
+        const int over = a.over && a.done; const uint32_t later = 5000U + 2147483648U + 100U;
+        lx_ab_by_hand(&a, true, later); const int hand = a.igniter == LX_IGNITER_YES && a.fired; lx_ab_by_hand(&a, false, later + 10);
+        c = (lx_message_t){.kind = LX_COMMAND, .stamp = 200, .boot = 1, .igniter_in = 5000}; lx_ab_receive(&a, &B, &c, later + 20, &r);
+        check("12e a finished launch is over for good", over && hand && r.reason == LX_OK && a.stamp == 200); }
     printf("%d failed\n", fails); return fails != 0;
 }

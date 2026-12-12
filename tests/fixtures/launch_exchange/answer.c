@@ -35,7 +35,7 @@ int main(void)
                 for (int k = 0; k < nq;) if (q[k].at <= T) { const Pkt p = q[k]; q[k] = q[--nq];
                     if (p.to) { lx_ab_receive(&a, &B, &p.m, ta, &o); send(0, &o); } else { lx_vb_receive(&v, &p.m, tv, &o); send(1, &o); } } else k++;
                 lx_vb_service(&v, tv, &o); send(1, &o); lx_ab_service(&a, ta, &o); send(0, &o);
-                if (held && on < 0 && (int32_t)(ta - due) >= 0 && lx_ab_igniter_on(&a, 100)) on = T;
+                if (held && on < 0 && (int32_t)(ta - due) >= 0 && lx_ab_igniter_on(&a, 100, ta)) on = T;
                 if (pilot < 0 && lx_vb_pilot_due(&v, tv)) { pilot = T; lx_vb_pilot_opened(&v); }
             }
             if (pilot >= 0 && on < 0) { printf("Pilot without igniter\n"); return 1; }

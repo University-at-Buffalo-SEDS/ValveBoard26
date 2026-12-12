@@ -73,7 +73,7 @@ Messages repeat every 100 ms with fresh times.
 | ACCEPTED | Actuator Board | accepted and igniter in y ms, or refused with a reason |
 | CONFIRM | Valve Board | repeated until Pilot is due |
 | CONFIRMED | Actuator Board | its state: armed, or why not |
-| CONFIRMED with FIRED | Actuator Board | its sequence switched the igniter on for this Launch; sent at once, again only after SEDSnet gave up delivering it |
+| CONFIRMED with FIRED | Actuator Board | its sequence switched the igniter on for this Launch; sent at once with how late the igniter came, again only after SEDSnet gave up delivering it, until Pilot's latest time |
 | REPORT with FIRED_SEEN | Valve Board | it has "fired"; also in every later CONFIRM. The Actuator Board stops telling |
 | CANCEL, CANCELLED | either | repeated until the other board answers |
 
@@ -100,8 +100,10 @@ Messages repeat every 100 ms with fresh times.
   answer before the igniter gives the latest time the igniter can come on; Pilot waits
   until 5 s after the earliest such bound (answers in the last second before the
   igniter preferred, they carry the least oscillator error). Above 250 ms for the way
-  there and back this board asks again. So on this board's clock the igniter leads
-  Pilot by 5 s, never less, and at most 250 ms more; the boards' HSI oscillators
+  there and back this board asks again. The Actuator Board's "fired" says how late its
+  igniter really came on (up to 250 ms if its control task was held up) and Pilot waits
+  that much longer too. So on this board's clock the igniter leads Pilot by 5 s, never
+  less, and at most 250 ms more; the boards' HSI oscillators
   (about 1 % each) add up to about 0.15 s either way in real time. A link that never
   answers within 250 ms denies the Launch with reason `CLOCK`.
 - Pilot open by hand is refused from the accepted Launch until Pilot has opened in the
@@ -114,7 +116,7 @@ Messages repeat every 100 ms with fresh times.
   after its time) and ends the Launch.
 - The Actuator Board's igniter time stays the one its sequence got: later copies of
   COMMAND no longer move it.
-- No "accepted" before the igniter is due, no "armed" before Pilot is due, or only
+- No "accepted" before the igniter is due, no "armed" or "fired" by Pilot's limit (10.5 s), or only
   answers above 250 ms: the Launch ends, Pilot stays closed, and a CANCEL goes to the
   Actuator Board until it answers. The `WARNING` is `Valve Board stopped Launch: not
   confirmed by the Actuator Board, Pilot stays closed. Treat the motor as live. ...`

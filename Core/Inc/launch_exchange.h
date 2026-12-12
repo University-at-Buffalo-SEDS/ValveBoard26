@@ -26,8 +26,9 @@
 #define LX_PERIOD_MS 100U
 #endif
 /* AB counts from the arrival of VB's message, so its igniter is late by that delay. VB sees delay plus answer,
- * the latest time AB can switch the igniter on, and asks again above this limit. Pilot waits until 5 s after that
- * latest time: the igniter leads Pilot by 5 s on VB's clock, longer by at most this limit; never shorter. */
+ * the latest time AB can switch the igniter on, and asks again above this limit. AB's "fired" says how much later
+ * than its time the igniter really went on (at most LX_IGNITER_LATE_MS). Pilot waits until 5 s after both: the
+ * igniter leads Pilot by 5 s on VB's clock, never shorter, longer by at most this limit plus that lateness. */
 #ifndef LX_CLOCK_LIMIT_MS
 #define LX_CLOCK_LIMIT_MS 250
 #endif
@@ -62,14 +63,14 @@ enum { LX_OK, LX_TOO_OLD, LX_ABORT_OPERATOR, LX_ABORT_LINK, LX_ABORT_PRESSURE, L
 #define LX_FIRED 2U
 /* VB -> AB: VB has AB's "fired". */
 #define LX_FIRED_SEEN 4U
-/* AB tells "fired" again only this long after SEDSnet stopped delivering its last message (gave up) without VB's word. */
-#define LX_FIRED_WAIT_MS 300U
+/* AB tells "fired" again only after SEDSnet gave up delivering its last message, and only until Pilot's latest time. */
 
 typedef struct {
     uint8_t kind, outcome, reason, ab_state, igniter;
     uint64_t stamp;      /* Launch press, epoch packed with ms */
     uint32_t boot;       /* sender's boot number */
     uint16_t igniter_in; /* ms */
+    uint16_t fired_late; /* with LX_FIRED: ms from AB's igniter time to its igniter really going on */
     uint8_t flags;
 } lx_message_t;
 
@@ -88,6 +89,7 @@ typedef struct {
     bool cancel;    /* CANCEL not answered yet */
     bool ab_no;     /* AB said "igniter was never on" when this launch was over for it */
     bool fired;     /* AB said its sequence switched the igniter on for this launch */
+    uint16_t fired_late; /* how late, by AB's word: Pilot waits as much longer */
 } lx_vb_t;
 
 void lx_vb_start(lx_vb_t *v, uint64_t stamp, uint32_t igniter_at, uint32_t pilot_at, uint32_t now);
@@ -112,8 +114,10 @@ typedef struct {
     bool over; /* the current launch can no longer start or go on */
     bool tell; /* CANCEL not answered yet */
     bool staged; /* the sequence went to the control owner with igniter_at: it no longer moves */
-    bool fired, fired_tell; /* the sequence switched the igniter on; VB has not said that it knows */
-    bool delivering; /* set by the caller before lx_ab_service: SEDSnet still delivers this board's last message */
+    bool fired, fired_tell, fired_sent; /* the sequence switched the igniter on; VB has not said that it knows; told once */
+    uint16_t fired_late; /* ms after igniter_at */
+    bool done; /* the launch's time is over (igniter_at + LX_IGNITER_END_MS): finished for good */
+    bool gave_up; /* set by the caller before lx_ab_service: SEDSnet gave up delivering this board's last message */
 } lx_ab_t;
 
 /* The board's own checks for a new launch: 0, or the reason to refuse it. */
@@ -139,7 +143,7 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
 enum { LX_PILOT_CLOSED, LX_PILOT_MAYBE, LX_PILOT_PAST };
 /* What AB can say about Pilot of an armed launch without VB. */
 uint8_t lx_ab_pilot(const lx_ab_t *a, uint32_t now);
-bool lx_ab_igniter_on(lx_ab_t *a, uint64_t stamp);
+bool lx_ab_igniter_on(lx_ab_t *a, uint64_t stamp, uint32_t now);
 /* The igniter of the armed launch would now come too late: the caller keeps it off and ends the launch. */
 bool lx_ab_igniter_late(const lx_ab_t *a, uint32_t now);
 /* Every switching by hand, at any time: before the output goes on, after it went off. */
