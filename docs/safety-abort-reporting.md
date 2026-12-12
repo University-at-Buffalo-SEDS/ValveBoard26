@@ -87,11 +87,18 @@ Messages repeat every 100 ms with fresh times.
 - "Armed" sets the launch latch, which switches the automatic Aborts and the
   overpressure relief off until a reset. Without it both stay on, also while the
   station is in flight state Launch.
-- The igniter time at the Actuator Board is late by the delay of the message. Above
-  500 ms for the way there and back this board asks again, so the igniter leads Pilot
-  by at least 4.5 s, less the oscillator error.
+- The igniter time at the Actuator Board is late by the delay of the message. Every
+  answer before the igniter gives the latest time the igniter can come on; Pilot waits
+  until 5 s after the earliest such bound (answers in the last second before the
+  igniter preferred, they carry the least oscillator error). Above 250 ms for the way
+  there and back this board asks again. So on this board's clock the igniter leads
+  Pilot by 5 s, never less, and at most 250 ms more; the boards' HSI oscillators
+  (about 1 % each) add up to about 0.15 s either way in real time. A link that never
+  answers within 250 ms denies the Launch with reason `CLOCK`.
+- The Actuator Board's igniter time stays the one its sequence got: later copies of
+  COMMAND no longer move it.
 - No "accepted" before the igniter is due, no "armed" before Pilot is due, or only
-  answers above 500 ms: the Launch ends, Pilot stays closed, and a CANCEL goes to the
+  answers above 250 ms: the Launch ends, Pilot stays closed, and a CANCEL goes to the
   Actuator Board until it answers. The `WARNING` is `Valve Board stopped Launch: not
   confirmed by the Actuator Board, Pilot stays closed. Treat the motor as live. ...`
 - The overpressure relief ends a Launch that is not confirmed yet, so the igniter and

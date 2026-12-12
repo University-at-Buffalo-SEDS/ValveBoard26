@@ -62,6 +62,8 @@ static void launch(unsigned long id, int fault) {
     if (pilot >= 0 && pilot_without) { n[cause == 1 ? 5 : cause == 7 ? 6 : cause == 4 ? 7 : 4]++; if (cause != 1 && cause != 7 && cause != 4 && !hungA && !hungV) { printf("launch %lu event %d at %u: igniter off when Pilot opened\n", id, ev, when); exit(1); } }
     if (V.cancel || A.tell) { if (ev != 2 && ev != 1) { printf("launch %lu event %d: cancel never answered\n", id, ev); exit(1); } }
     if (V.outcome == LX_WAITING || V.outcome == LX_GO) { printf("launch %lu: left open\n", id); exit(1); }
+    /* Igniter to Pilot: 5 s on the Valve Board's clock, up to LX_CLOCK_LIMIT_MS longer; boards 1 % apart */
+    if (pilot >= 0 && on >= 0 && !hungA && !hungV && (pilot - on < 5000 - 150 || pilot - on > 5000 + LX_CLOCK_LIMIT_MS + 150)) { printf("launch %lu event %d at %u: igniter %d Pilot %d\n", id, ev, when, on, pilot); exit(1); }
     if (on > 5000 + LX_CLOCK_LIMIT_MS + 150 && !hungA) { printf("launch %lu event %d at %u: igniter at %d\n", id, ev, when, on); exit(1); }
     if (!fault) { if (pilot < 0 || on < 0 || abs(on - 5000) > 120 || abs(pilot - 10000) > 110 || V.outcome != LX_PILOT_OPENED) { printf("launch %lu: good launch lost or off: igniter %d Pilot %d\n", id, on, pilot); exit(1); } }
     if (ign || seq) { printf("launch %lu: igniter still on\n", id); exit(1); } (void)off_by_rule;

@@ -21,11 +21,14 @@
 #ifndef LX_PERIOD_MS
 #define LX_PERIOD_MS 100U
 #endif
-/* AB counts from the arrival of VB's message, so its igniter is late by that delay. VB sees delay plus answer
- * and asks again above this limit: the igniter leads Pilot by at least 4.5 s, less the oscillator error. */
+/* AB counts from the arrival of VB's message, so its igniter is late by that delay. VB sees delay plus answer,
+ * the latest time AB can switch the igniter on, and asks again above this limit. Pilot waits until 5 s after that
+ * latest time: the igniter leads Pilot by 5 s on VB's clock, longer by at most this limit; never shorter. */
 #ifndef LX_CLOCK_LIMIT_MS
-#define LX_CLOCK_LIMIT_MS 500
+#define LX_CLOCK_LIMIT_MS 250
 #endif
+/* Answers this close to AB's igniter carry the least oscillator error and are preferred. */
+#define LX_RECENT_MS 1000U
 /* A cancel goes out every LX_PERIOD_MS until the igniter would be off, then every second. */
 #define LX_IGNITER_END_MS 10000U
 /* Pilot's time seen from AB, with the limit above and the oscillators. */
@@ -63,6 +66,8 @@ typedef struct {
     uint64_t stamp;
     uint32_t boot, ab_boot, igniter_at, pilot_at, next;
     uint16_t answer_min, answer_max; /* ms from a message to its answer, 0 before the first one */
+    uint16_t late;  /* AB's igniter is at most this long after igniter_at; Pilot waits as long after pilot_at */
+    bool recent;    /* late comes from an answer less than LX_RECENT_MS before AB's igniter */
     uint8_t outcome, reason, ab_state, igniter;
     bool confirmed; /* a CONFIRM may have left this board */
     bool cancel;    /* CANCEL not answered yet */
@@ -89,6 +94,7 @@ typedef struct {
     bool hand_on, hand_used; /* igniter by hand: on now; switched off at hand_off_at */
     bool over; /* the current launch can no longer start or go on */
     bool tell; /* CANCEL not answered yet */
+    bool staged; /* the sequence went to the control owner with igniter_at: it no longer moves */
 } lx_ab_t;
 
 /* The board's own checks for a new launch: 0, or the reason to refuse it. */

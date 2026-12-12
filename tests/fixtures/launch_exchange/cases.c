@@ -79,7 +79,21 @@ int main(void)
         lx_vb_start(&v, 100, 5000, 10000, 0); v.outcome = LX_GO; lx_vb_pilot_opened(&v); lx_vb_receive(&v, &m, 10001, &r); const int opened = r.outcome == LX_PILOT_OPENED; m.stamp = 99; lx_vb_receive(&v, &m, 10002, &r); check("8c VB's answer says what became of Pilot", none && ended && opened && r.outcome == LX_NONE); }
     { /* 8d: Pilot's time seen from AB, for igniter off by hand without VB */
         lx_ab_t a = {.state = LX_AB_ARMED, .igniter_at = 5000};
-        check("8d Pilot's time seen from AB", lx_ab_pilot(&a, 9399) == LX_PILOT_CLOSED && lx_ab_pilot(&a, 9400) == LX_PILOT_MAYBE && lx_ab_pilot(&a, 10599) == LX_PILOT_MAYBE && lx_ab_pilot(&a, 10600) == LX_PILOT_PAST);
+        const uint32_t early = 10000U - LX_PILOT_MARGIN_MS, past = 10000U + LX_PILOT_MARGIN_MS;
+        check("8d Pilot's time seen from AB", lx_ab_pilot(&a, early - 1U) == LX_PILOT_CLOSED && lx_ab_pilot(&a, early) == LX_PILOT_MAYBE && lx_ab_pilot(&a, past - 1U) == LX_PILOT_MAYBE && lx_ab_pilot(&a, past) == LX_PILOT_PAST);
         a.state = LX_AB_NEVER_ARMED; check("8d a launch that was never armed has no Pilot", lx_ab_pilot(&a, 10600) == LX_PILOT_CLOSED); }
+    { /* 9: igniter time and Pilot. AB's time stays the one its sequence got; Pilot waits 5 s after the latest igniter VB can infer */
+        lx_ab_t a = {.boot = 1}; clean(); lx_message_t m = {.kind = LX_COMMAND, .stamp = 100, .boot = 1, .igniter_in = 4800}; lx_ab_receive(&a, &B, &m, 200, &r); /* igniter at 5000 */
+        m.kind = LX_CONFIRM; lx_ab_receive(&a, &B, &m, 300, &r); const uint32_t staged = at; /* posted, not held yet */
+        m.kind = LX_COMMAND; m.igniter_in = 4850; lx_ab_receive(&a, &B, &m, 100, &r); /* an older, faster copy */
+        check("9a a COMMAND copy after the sequence was staged does not move the igniter", posted && staged == 5000 && a.igniter_at == 5000 && r.igniter_in == 4900);
+        lx_vb_t v = {.boot = 1}; lx_vb_start(&v, 100, 5000, 10000, 0); m = (lx_message_t){.kind = LX_ACCEPTED, .stamp = 100, .boot = 1, .igniter_in = 4900, .ab_state = LX_AB_NEVER_ARMED, .igniter = LX_IGNITER_NO};
+        lx_vb_receive(&v, &m, 200, &x); /* AB's igniter at most 100 ms late */
+        m.kind = LX_CONFIRMED; m.ab_state = LX_AB_ARMED; m.igniter_in = 4500; lx_vb_receive(&v, &m, 540, &x); /* 40 ms */
+        m.igniter_in = 600; lx_vb_receive(&v, &m, 4470, &x); /* recent: 70 ms, replaces the older bound */
+        m.igniter_in = 300; lx_vb_receive(&v, &m, 4740, &x); /* recent: 40 ms */
+        check("9b Pilot 5 s after the latest igniter time", v.outcome == LX_GO && v.late == 40 && !lx_vb_pilot_due(&v, 10039) && lx_vb_pilot_due(&v, 10040));
+        v = (lx_vb_t){.boot = 1}; lx_vb_start(&v, 100, 5000, 10000, 0); m = (lx_message_t){.kind = LX_ACCEPTED, .stamp = 100, .boot = 1, .igniter_in = 4960, .ab_state = LX_AB_NEVER_ARMED, .igniter = LX_IGNITER_NO};
+        lx_vb_receive(&v, &m, 300, &x); /* 260 ms */ check("9c an answer above the limit is not taken", !v.confirmed && v.reason == (LX_BY_VB | LX_CLOCK)); }
     printf("%d failed\n", fails); return fails != 0;
 }

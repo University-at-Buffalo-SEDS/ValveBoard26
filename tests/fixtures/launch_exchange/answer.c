@@ -1,5 +1,6 @@
 /* Launches over a link with a given time from a message to its answer, changing or not, with loss.
- * Boards 1 % apart, the Launch taken at once. Each line: launches that went through, latest igniter, shortest lead. */
+ * Boards 1 % apart, the Launch taken at once. Each line: launches that went through, latest igniter, shortest and longest lead.
+ * The lead is 5 s on the Valve Board's clock, never shorter, longer by at most LX_CLOCK_LIMIT_MS; above that limit the launch is denied. */
 #include "launch_exchange.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,7 +24,7 @@ int main(void)
     static const int times[] = {2, 20, 50, 100, 200, 300, 400, 480, 500, 600, 1000, 2000};
     int bad = 0;
     for (unsigned i = 0; i < sizeof times / sizeof *times; i++) for (change = 0; change < 2; change++) for (loss = 0; loss <= 60; loss += 20) {
-        int through = 0, alone = 0, latest = 0, lead = 99999, shown = 0; total = times[i];
+        int through = 0, alone = 0, latest = 0, lead = 99999, longest = 0, shown = 0; total = times[i];
         const int N = 400;
         for (int n = 0; n < N; n++) {
             lx_vb_t v = {.boot = 1}; lx_ab_t a = {.boot = 1}; lx_message_t o; int on = -1, pilot = -1; nq = 0; held = false;
@@ -38,13 +39,16 @@ int main(void)
                 if (pilot < 0 && lx_vb_pilot_due(&v, tv)) { pilot = T; lx_vb_pilot_opened(&v); }
             }
             if (pilot >= 0 && on < 0) { printf("Pilot without igniter\n"); return 1; }
-            through += pilot >= 0; alone += pilot < 0 && on >= 0; if (on > latest) latest = on; if (pilot >= 0 && pilot - on < lead) lead = pilot - on;
+            through += pilot >= 0; alone += pilot < 0 && on >= 0; if (on > latest) latest = on; if (pilot >= 0 && pilot - on < lead) lead = pilot - on; if (pilot >= 0 && pilot - on > longest) longest = pilot - on;
             if (v.answer_max > shown) shown = v.answer_max;
         }
-        printf("answer %s%4d ms, loss %2d %%: %3d of %d through, igniter alone %d, latest igniter %4d, shortest lead %4d, longest answer shown %d\n",
-               change ? "up to " : "always", times[i], loss, through, N, alone, latest, through ? lead : 0, shown);
-        if (latest > 5000 + 500 + 150 || (through && lead < 4500 - 250)) bad = 1;
-        if (loss <= 20 && times[i] <= 400 && through != N) bad = 1;
+        printf("answer %s%4d ms, loss %2d %%: %3d of %d through, igniter alone %d, latest igniter %4d, lead %4d to %4d, longest answer shown %d\n",
+               change ? "up to " : "always", times[i], loss, through, N, alone, latest, through ? lead : 0, longest, shown);
+        /* 1 % per board: up to about 150 ms over 5 s in either direction */
+        if (latest > 5000 + LX_CLOCK_LIMIT_MS + 150 || (through && (lead < 5000 - 150 || longest > 5000 + LX_CLOCK_LIMIT_MS + 150))) bad = 1;
+        if (alone) bad = 1;
+        if (loss <= 20 && times[i] <= 200 && through != N) bad = 1;
+        if (!change && times[i] > LX_CLOCK_LIMIT_MS + 150 && through) bad = 1; /* always slower than the limit and the clocks: denied */
     }
     printf(bad ? "FAIL\n" : "ok\n"); return bad;
 }

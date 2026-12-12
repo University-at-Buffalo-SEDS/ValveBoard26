@@ -113,12 +113,20 @@ static void vb_receive(lx_vb_t *v, const lx_message_t *m, uint32_t now)
         const int32_t off = vb_answer(v, m, now);
         if (off > LX_CLOCK_LIMIT_MS || off < -LX_CLOCK_LIMIT_MS) { v->reason = LX_BY_VB | LX_CLOCK; return; }
         v->ab_boot = m->boot;
+        v->late = off < 0 ? 0U : (uint16_t)off;
+        v->recent = m->igniter_in <= LX_RECENT_MS;
         v->confirmed = true;
         v->reason = LX_OK;
         v->next = now;
         return;
     }
-    if (m->igniter_in != 0U && !reached(now, v->igniter_at)) (void)vb_answer(v, m, now);
+    if (m->igniter_in != 0U && !reached(now, v->igniter_at)) {
+        /* Each answer before AB's igniter bounds its time: keep the earliest bound, the recent ones first. */
+        const int32_t off = vb_answer(v, m, now);
+        const uint16_t late = off < 0 ? 0U : off > LX_CLOCK_LIMIT_MS ? (uint16_t)LX_CLOCK_LIMIT_MS : (uint16_t)off;
+        const bool recent = m->igniter_in <= LX_RECENT_MS;
+        if (late < v->late || (recent && !v->recent)) { v->late = late; v->recent = recent; }
+    }
     if (m->kind == LX_ACCEPTED) return; /* a late copy from before the CONFIRM */
     if (m->ab_state == LX_AB_ARMED) v->outcome = LX_GO;
     else vb_end(v, m, m->reason != LX_OK ? m->reason : LX_BY_AB | LX_RESTARTED, now);
@@ -144,7 +152,7 @@ void lx_vb_service(lx_vb_t *v, uint32_t now, lx_message_t *out)
     v->next = now + (v->cancel && reached(now, v->igniter_at + LX_IGNITER_END_MS) ? 1000U : LX_PERIOD_MS);
 }
 
-bool lx_vb_pilot_due(const lx_vb_t *v, uint32_t now) { return v->outcome == LX_GO && reached(now, v->pilot_at); }
+bool lx_vb_pilot_due(const lx_vb_t *v, uint32_t now) { return v->outcome == LX_GO && reached(now, v->pilot_at + v->late); }
 void lx_vb_pilot_opened(lx_vb_t *v) { if (v->outcome == LX_GO) v->outcome = LX_PILOT_OPENED; }
 
 void lx_vb_report(const lx_vb_t *v, lx_message_t *out)
@@ -229,7 +237,7 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
         return;
     }
 
-    if (m->kind == LX_COMMAND && a->state == LX_AB_NEVER_ARMED && !a->over) {
+    if (m->kind == LX_COMMAND && a->state == LX_AB_NEVER_ARMED && !a->over && !a->staged) {
         /* Each copy says "igniter in x ms" plus its delay: the earliest one is the closest. */
         const uint32_t at = now + m->igniter_in;
         if (m->igniter_in != 0U && (int32_t)(at - a->igniter_at) < 0) a->igniter_at = at;
@@ -237,7 +245,7 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
     if (m->kind == LX_CONFIRM && a->state == LX_AB_NEVER_ARMED && !a->over) {
         /* An earlier CONFIRM may have left the sequence on its way to the owner. */
         if (reached(now, a->igniter_at)) { board->disarm(board->context, a->stamp); ab_end(a, LX_BY_AB | LX_TOO_LATE); }
-        else if (board->arm(board->context, a->stamp, a->igniter_at)) a->state = LX_AB_ARMED;
+        else if ((a->staged = true, board->arm(board->context, a->stamp, a->igniter_at))) a->state = LX_AB_ARMED;
         else return; /* not yet held by the control owner: VB asks again */
     }
     if (m->kind == LX_CANCEL) {
