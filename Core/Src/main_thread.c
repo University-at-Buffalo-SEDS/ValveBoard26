@@ -313,7 +313,12 @@ static void apply_automatic_valve(uint8_t command)
     }
 }
 
-static void apply_manual_valve_locked(void*context){apply_automatic_valve(*(const uint8_t*)context);}
+static void apply_manual_valve_locked(void*context){
+ const uint8_t command=*(const uint8_t*)context;
+ /* Pilot open by hand is refused while a Launch runs (until Pilot's time is over); the state report says closed. */
+ if(command==CMD_PILOT_OPEN&&launch_link_running_locked())return;
+ apply_automatic_valve(command);
+}
 
 #ifdef VALVE_SWD_CONTROL
 /* ---- Bench valve control over the debug probe (tools/valve_swd_ui.py) ----

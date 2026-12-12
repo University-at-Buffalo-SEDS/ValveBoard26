@@ -119,6 +119,7 @@ static void opens(uint8_t cmd, uint64_t stamp) {
     const unsigned r = refusals;
     pilot_port.ODR = 0; command(cmd, stamp); assert(refusals == r && pilot_port.ODR == 1);
 }
+static void kept_closed(uint64_t stamp) { pilot_port.ODR = 0; command(CMD_PILOT_OPEN, stamp); assert(pilot_port.ODR == 0); }
 static void closes(uint64_t stamp) { command(CMD_PILOT_CLOSE, stamp); assert(pilot_port.ODR == 0); }
 /* Everything but a manual Pilot open, with a stamp from before the loss. */
 static void others_pass(uint64_t old) {
@@ -183,12 +184,13 @@ int main(int argc, char **argv) {
         until(12690); assert(pilot_port.ODR); until(12700); assert(!pilot_port.ODR);
         assert(g_launch_sequence_start_count == 1 && g_launch_sequence_completed && !aborted()); return 0;
     }
-    if (CASE("after_launch")) { /* Pressed after an accepted Launch: passes, also late and during a loss. */
+    if (CASE("after_launch")) { /* Pressed during an accepted Launch: refused; after its sequence: passes, also late. */
         station_ms = T + 1200; until(1200); command(CMD_SEQUENCE, T + 1200); assert(board_launch_latch_is_set());
         until(6000); assert(g_link_hold);
         refused(T + 1199); refused(T + 1200); /* Pressed before it: Pilot must not open ahead of the igniter. */
-        opens(CMD_PILOT_OPEN, T + 5900); closes(T + 5901);
-        heard(6200, T + 6200); opens(CMD_PILOT_OPEN, T + 5902); closes(T + 5903);
+        /* Pressed during the launch: refused (msg219 item 2), also once the link is back; closes still pass. */
+        kept_closed(T + 5900); closes(T + 5901);
+        heard(6200, T + 6200); kept_closed(T + 5902); closes(T + 5903);
         until(11190); assert(!pilot_port.ODR); until(11200); assert(pilot_port.ODR); until(12700); assert(!pilot_port.ODR);
         until(20000); opens(CMD_PILOT_OPEN, T + 19000); assert(!aborted()); return 0; /* After the sequence. */
     }
@@ -380,7 +382,7 @@ class PilotRefusalTests(unittest.TestCase):
     def test_launch_opens_pilot_through_a_loss(self):
         self.each('launch', 'launch_retry', 'launch_lost', 'late_launch', 'boot_launch', states=(2, 6))
 
-    def test_an_open_pressed_after_an_accepted_launch_passes(self):
+    def test_an_open_by_hand_is_refused_during_a_launch_and_passes_after_it(self):
         self.each('after_launch', 'state_only', states=(2, 6))
 
     def test_a_launch_without_an_age_waits_and_is_reported_if_never_admitted(self):

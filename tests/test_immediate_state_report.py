@@ -27,6 +27,7 @@ class ImmediateStateReportTests(unittest.TestCase):
 enum { CMD_PILOT_OPEN=0,CMD_DUMP_OPEN=2,CMD_NORMALLY_OPEN_OPEN=1,CMD_PILOT_CLOSE=3,CMD_DUMP_CLOSE=4,CMD_NORMALLY_OPEN_CLOSE=5 };
 static uint8_t g_nitrous_servo_open_state, g_no_servo_open_state;
 static int output, output_id, reports,pilot_solenoid;
+static int launch_link_running_locked(void){return 0;}
 static int32_t g_sim_pilot_solenoid_result;static uint8_t g_pilot_valve_state,g_sim_pilot_valve_state;
 static int solenoidOn(int*p){(void)p;return 0;}static void solenoidOff(int*p){(void)p;}
 static int operator_commands;static void vent_operator_command(void){operator_commands++;}

@@ -444,7 +444,7 @@ class VentCountdownTests(unittest.TestCase):
         end = control.index('/* Servo compare/GPIO readback')
         names = ['manual_stop_apply_locked', 'main_thread_force_outputs_safe_off', 'publish_abort_umbilical_statuses',
                  'post_launch_reset_hold', 'apply_automatic_valve', 'apply_manual_valve_locked']
-        pieces = '\n'.join(function(control, n) for n in names)
+        pieces = 'static int launch_link_running_locked(void) { return 0; } /* no Launch in these cases */\n' + '\n'.join(function(control, n) for n in names)
         pieces += '\nstatic void vent_operator_command(void);\n' + function(control, 'handle_command')
         owner = OWNER_HARNESS.replace('LATCH_SOURCE', latch).replace('SHARED_SOURCE', shared)
         owner = owner.replace('ACTUATOR_BOARD', str(ROOT / 'tests/fixtures/launch_exchange/actuator_board.inc')).replace('CONTROL_SOURCE', pieces + '\n' + control[start:end] + EXTRA)

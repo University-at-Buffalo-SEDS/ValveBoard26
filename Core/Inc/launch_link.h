@@ -12,6 +12,8 @@ bool launch_link_receive(const lx_message_t *m, uint32_t now, lx_message_t *answ
 bool launch_link_service(uint32_t boot, uint32_t now, lx_message_t *out);
 
 /* Called under the state owner. */
+/* A Launch is accepted and Pilot has not opened or been given up yet: Pilot open by hand is refused. */
+bool launch_link_running_locked(void);
 bool launch_link_pilot_due_locked(uint32_t now);
 void launch_link_pilot_opened_locked(void);
 #endif

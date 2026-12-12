@@ -95,6 +95,10 @@ Messages repeat every 100 ms with fresh times.
   Pilot by 5 s, never less, and at most 250 ms more; the boards' HSI oscillators
   (about 1 % each) add up to about 0.15 s either way in real time. A link that never
   answers within 250 ms denies the Launch with reason `CLOCK`.
+- Pilot open by hand is refused from the accepted Launch until Pilot has opened in the
+  sequence or the Launch has ended (denied, cancelled, too late, Abort); the state report
+  then shows Pilot closed. Closes by hand always pass, and after the sequence an open by
+  hand works as before.
 - A late Pilot stays closed: more than 500 ms after this board's Pilot time (10.5 s
   after the press) the Launch ends with reason `TOO_LATE` and a CANCEL switches the
   igniter off. The Actuator Board likewise keeps a late igniter off (more than 250 ms

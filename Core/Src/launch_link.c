@@ -84,5 +84,6 @@ bool launch_link_service(uint32_t boot, uint32_t now, lx_message_t *out)
     return thread_comm_launch_visit(service_locked, &c) != 0U;
 }
 
+bool launch_link_running_locked(void) { return g_vb.outcome == LX_WAITING || g_vb.outcome == LX_GO; }
 bool launch_link_pilot_due_locked(uint32_t now) { return lx_vb_pilot_due(&g_vb, now); }
 void launch_link_pilot_opened_locked(void) { lx_vb_pilot_opened(&g_vb); g_acted = g_vb.outcome; }
