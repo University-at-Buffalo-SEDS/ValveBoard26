@@ -119,7 +119,7 @@ static void opens(uint8_t cmd, uint64_t stamp) {
     const unsigned r = refusals;
     pilot_port.ODR = 0; command(cmd, stamp); assert(refusals == r && pilot_port.ODR == 1);
 }
-static void kept_closed(uint64_t stamp) { pilot_port.ODR = 0; command(CMD_PILOT_OPEN, stamp); assert(pilot_port.ODR == 0); }
+static inline void kept_closed(uint64_t stamp) { pilot_port.ODR = 0; command(CMD_PILOT_OPEN, stamp); assert(pilot_port.ODR == 0); }
 static void closes(uint64_t stamp) { command(CMD_PILOT_CLOSE, stamp); assert(pilot_port.ODR == 0); }
 /* Everything but a manual Pilot open, with a stamp from before the loss. */
 static void others_pass(uint64_t old) {

@@ -107,7 +107,8 @@ static void lead(void) {
     printf("  igniter %lld, Pilot %lld ms after the press, %u exchange messages, %u warnings\n", on ? (long long)(on - pressed) : -1LL,
            pilot_at ? (long long)(pilot_at - pressed) : -1LL, exchanges, warnings);
     if (!on && !pilot_at) return;
-    assert(on && pilot_at && pilot_at >= on + (link_jitter > 100 ? 4490 : 4950) && pilot_at <= on + 5050); /* Whatever the clocks say. */
+    /* Whatever the clocks say: 5 s, never shorter, longer only by the time AB's igniter may be late (LX_CLOCK_LIMIT_MS). */
+    assert(on && pilot_at && pilot_at >= on + 4950 && pilot_at <= on + 5000 + LX_CLOCK_LIMIT_MS + 50);
 }
 static void step(int64_t by) {
     uint64_t t; uint16_t before, after;
@@ -136,7 +137,9 @@ int main(int argc, char **argv) { /* schema, case, state, step in s (0 none), th
         until(now_ms + gap); press(LINK_COMMAND); until(now_ms + 13000); lead();
         if (link_jitter > 100 && !pilot_at) { assert(launches && warnings == 1 && !board_launch_latch_is_set()); link_close(); return 0; }
         assert(launches && g_launch_sequence_start_count == 1 && !refusals && !warnings && !aborted());
-        assert(pilot_at >= pressed + 9900 && pilot_at <= pressed + 10500);
+        /* 10 s after the press as this board's network clock dates it, up to LX_CLOCK_LIMIT_MS later to keep the 5 s lead;
+         * here the board's clock is up to 0.3 s behind the station's after the step. */
+        assert(pilot_at >= pressed + 9900 && pilot_at <= pressed + 10500 + LX_CLOCK_LIMIT_MS);
     } else if (CASE("lost")) { /* Cut, 0.5 s later the step, the Launch 0.5 s after that, back gap ms after the press. */
         link_cut(LINK_VALVE); until(now_ms + 500); if (by) step(by);
         until(now_ms + 500); press(LINK_COMMAND); until(pressed + gap); link_cut(0); until(pressed + 30000);
@@ -217,7 +220,7 @@ class LaunchTimeStepTests(unittest.TestCase):
             self.run_case('healthy', 6, (-14400, 5)[seed % 2], seed * 37, seed, 20)
 
     def test_slow_answers_keep_the_lead_or_start_nothing(self):
-        for jitter in (200, 400, 1500): # Per frame; four frames there and back, 500 ms allowed.
+        for jitter in (200, 400, 1500): # Per frame; four frames there and back, 250 ms allowed.
             for seed in range(1, 11):
                 self.run_case('healthy', 6, (-14400, 5)[seed % 2], seed * 37, seed, jitter)
 

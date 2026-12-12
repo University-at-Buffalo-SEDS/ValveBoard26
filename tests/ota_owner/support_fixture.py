@@ -369,6 +369,7 @@ static uint8_t g_launch_sequence_completed;
 static int32_t g_sim_pilot_solenoid_result;
 static int launch_link_pilot_due_locked(uint32_t now){(void)now;return 1;}
 static void launch_link_pilot_opened_locked(void){}
+static int launch_link_running_locked(void){return 0;}
 '''
             effects+='\n'.join(function(main,n)for n in ['ms_to_ticks','apply_automatic_valve','apply_manual_valve_locked','service_launch_sequence_locked'])+'\n'
         extra=[source/'Drivers/Servo/servo_driver.c',source/'Drivers/Solenoid/solenoid_driver.c']
