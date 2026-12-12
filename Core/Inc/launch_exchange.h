@@ -27,13 +27,18 @@
 #ifndef LX_CLOCK_LIMIT_MS
 #define LX_CLOCK_LIMIT_MS 250
 #endif
+/* Late outputs stay off: AB's igniter more than this after its time (with the limit above: 5.5 s after the press),
+ * VB's Pilot more than this after its own time (10.5 s after the press). */
+#define LX_IGNITER_LATE_MS 250U
+#define LX_PILOT_LATE_MS 500U
 /* Answers this close to AB's igniter carry the least oscillator error and are preferred. */
 #define LX_RECENT_MS 1000U
 /* A cancel goes out every LX_PERIOD_MS until the igniter would be off, then every second. */
 #define LX_IGNITER_END_MS 10000U
-/* Pilot's time seen from AB, with the limit above and the oscillators. */
+/* Pilot's time seen from AB: never earlier than 5 s after its igniter time less the oscillators (1 % per board),
+ * never later than VB's late limit after it. */
 #define LX_PILOT_AFTER_IGNITER_MS 5000U
-#define LX_PILOT_MARGIN_MS ((uint32_t)LX_CLOCK_LIMIT_MS + 100U)
+#define LX_PILOT_CLOCKS_MS 150U
 /* An igniter that was on by hand at any time from this long before the press still counts as on. */
 #define LX_BY_HAND_MS 20000U
 
@@ -121,6 +126,8 @@ enum { LX_PILOT_CLOSED, LX_PILOT_MAYBE, LX_PILOT_PAST };
 /* What AB can say about Pilot of an armed launch without VB. */
 uint8_t lx_ab_pilot(const lx_ab_t *a, uint32_t now);
 bool lx_ab_igniter_on(lx_ab_t *a, uint64_t stamp);
+/* The igniter of the armed launch would now come too late: the caller keeps it off and ends the launch. */
+bool lx_ab_igniter_late(const lx_ab_t *a, uint32_t now);
 /* Every switching by hand, at any time: before the output goes on, after it went off. */
 void lx_ab_by_hand(lx_ab_t *a, bool on, uint32_t now);
 /* This board stopped the launch by itself; its sequence is already off. */

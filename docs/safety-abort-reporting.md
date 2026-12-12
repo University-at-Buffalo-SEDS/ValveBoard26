@@ -95,6 +95,10 @@ Messages repeat every 100 ms with fresh times.
   Pilot by 5 s, never less, and at most 250 ms more; the boards' HSI oscillators
   (about 1 % each) add up to about 0.15 s either way in real time. A link that never
   answers within 250 ms denies the Launch with reason `CLOCK`.
+- A late Pilot stays closed: more than 500 ms after this board's Pilot time (10.5 s
+  after the press) the Launch ends with reason `TOO_LATE` and a CANCEL switches the
+  igniter off. The Actuator Board likewise keeps a late igniter off (more than 250 ms
+  after its time) and ends the Launch.
 - The Actuator Board's igniter time stays the one its sequence got: later copies of
   COMMAND no longer move it.
 - No "accepted" before the igniter is due, no "armed" before Pilot is due, or only

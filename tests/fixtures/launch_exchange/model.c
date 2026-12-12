@@ -41,6 +41,8 @@ static void launch(unsigned long id, int fault) {
         const int runV = !(T >= hf[0] && T < ht[0]), runA = !(T >= hf[1] && T < ht[1]);    /* igniter off by hand */
         for (int s = 0; s < 2; s++) for (int i = 0; i < nq[s];) if (q[s][i].at <= T) { Pkt p = q[s][i]; q[s][i] = q[s][--nq[s]]; assert(lx_decode(&m, p.b, LX_SIZE)); if (trace) printf("%u %s hears kind %u state %u reason %02x\n", T, s ? "AB" : "VB", m.kind, m.ab_state, m.reason); if (s) { lx_ab_receive(&A, &B, &m, tickA, &o); send(0, &o); } else { lx_vb_receive(&V, &m, tickV, &o); send(1, &o); } } else i++;
         if (runA && posted && rnd(3) == 0) { posted = 0; seq = 1; }
+        /* as launch_link.c: a late igniter stays off and ends the launch */
+        if (runA && seq && !ign && A.state == LX_AB_ARMED && !A.over && A.stamp == seqstamp && lx_ab_igniter_late(&A, tickA)) { lx_ab_cancel(&A, LX_TOO_LATE, tickA); posted = seq = 0; }
         if (runA && seq && !ign && (int32_t)(tickA - ign_at) >= 0 && (int32_t)(tickA - ign_at) < 10000 && lx_ab_igniter_on(&A, seqstamp)) { ign = 1; if (on < 0) on = (int)T; everon = 1; if (tickA - ign_at > 20) late = 1; }
         if (runA && seq && (int32_t)(tickA - ign_at) >= 10000) { seq = ign = 0; off_by_rule = 1; }
         if (runV) { lx_vb_service(&V, tickV, &o); send(1, &o); } if (runA) { lx_ab_service(&A, tickA, &o); send(0, &o); }

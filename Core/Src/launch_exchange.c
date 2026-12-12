@@ -146,13 +146,18 @@ void lx_vb_service(lx_vb_t *v, uint32_t now, lx_message_t *out)
     if (!v->confirmed && v->outcome == LX_WAITING && reached(now, v->igniter_at))
         vb_end(v, NULL, v->reason != LX_OK ? v->reason : LX_BY_VB | LX_NO_ANSWER, now);
     if (v->outcome == LX_WAITING && reached(now, v->pilot_at)) vb_end(v, NULL, LX_BY_VB | LX_NO_ANSWER, now);
+    /* Pilot not opened in time stays closed; the igniter is told to stop. */
+    if (v->outcome == LX_GO && reached(now, v->pilot_at + LX_PILOT_LATE_MS)) vb_end(v, NULL, LX_BY_VB | LX_TOO_LATE, now);
     if ((!vb_open(v) && !v->cancel) || !reached(now, v->next)) return;
     *out = (lx_message_t){.kind = v->cancel ? LX_CANCEL : v->confirmed ? LX_CONFIRM : LX_COMMAND, .outcome = v->outcome,
                           .reason = v->cancel ? v->reason : LX_OK, .stamp = v->stamp, .boot = v->boot, .igniter_in = until(v->igniter_at, now)};
     v->next = now + (v->cancel && reached(now, v->igniter_at + LX_IGNITER_END_MS) ? 1000U : LX_PERIOD_MS);
 }
 
-bool lx_vb_pilot_due(const lx_vb_t *v, uint32_t now) { return v->outcome == LX_GO && reached(now, v->pilot_at + v->late); }
+bool lx_vb_pilot_due(const lx_vb_t *v, uint32_t now)
+{
+    return v->outcome == LX_GO && reached(now, v->pilot_at + v->late) && !reached(now, v->pilot_at + LX_PILOT_LATE_MS);
+}
 void lx_vb_pilot_opened(lx_vb_t *v) { if (v->outcome == LX_GO) v->outcome = LX_PILOT_OPENED; }
 
 void lx_vb_report(const lx_vb_t *v, lx_message_t *out)
@@ -259,10 +264,12 @@ void lx_ab_receive(lx_ab_t *a, const lx_ab_board_t *board, const lx_message_t *m
 
 uint8_t lx_ab_pilot(const lx_ab_t *a, uint32_t now)
 {
-    /* This board's times are late by VB's message, at most LX_CLOCK_LIMIT_MS. */
-    if (a->state != LX_AB_ARMED || !reached(now, a->igniter_at + LX_PILOT_AFTER_IGNITER_MS - LX_PILOT_MARGIN_MS)) return LX_PILOT_CLOSED;
-    return reached(now, a->igniter_at + LX_PILOT_AFTER_IGNITER_MS + LX_PILOT_MARGIN_MS) ? LX_PILOT_PAST : LX_PILOT_MAYBE;
+    /* VB waits 5 s after the latest igniter time it can infer, and never opens more than LX_PILOT_LATE_MS late. */
+    if (a->state != LX_AB_ARMED || !reached(now, a->igniter_at + LX_PILOT_AFTER_IGNITER_MS - LX_PILOT_CLOCKS_MS)) return LX_PILOT_CLOSED;
+    return reached(now, a->igniter_at + LX_PILOT_AFTER_IGNITER_MS + LX_PILOT_LATE_MS + LX_PILOT_CLOCKS_MS) ? LX_PILOT_PAST : LX_PILOT_MAYBE;
 }
+
+bool lx_ab_igniter_late(const lx_ab_t *a, uint32_t now) { return reached(now, a->igniter_at + LX_IGNITER_LATE_MS); }
 
 bool lx_ab_igniter_on(lx_ab_t *a, uint64_t stamp)
 {

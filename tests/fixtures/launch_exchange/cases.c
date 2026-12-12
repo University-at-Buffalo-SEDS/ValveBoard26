@@ -79,7 +79,7 @@ int main(void)
         lx_vb_start(&v, 100, 5000, 10000, 0); v.outcome = LX_GO; lx_vb_pilot_opened(&v); lx_vb_receive(&v, &m, 10001, &r); const int opened = r.outcome == LX_PILOT_OPENED; m.stamp = 99; lx_vb_receive(&v, &m, 10002, &r); check("8c VB's answer says what became of Pilot", none && ended && opened && r.outcome == LX_NONE); }
     { /* 8d: Pilot's time seen from AB, for igniter off by hand without VB */
         lx_ab_t a = {.state = LX_AB_ARMED, .igniter_at = 5000};
-        const uint32_t early = 10000U - LX_PILOT_MARGIN_MS, past = 10000U + LX_PILOT_MARGIN_MS;
+        const uint32_t early = 10000U - LX_PILOT_CLOCKS_MS, past = 10000U + LX_PILOT_LATE_MS + LX_PILOT_CLOCKS_MS;
         check("8d Pilot's time seen from AB", lx_ab_pilot(&a, early - 1U) == LX_PILOT_CLOSED && lx_ab_pilot(&a, early) == LX_PILOT_MAYBE && lx_ab_pilot(&a, past - 1U) == LX_PILOT_MAYBE && lx_ab_pilot(&a, past) == LX_PILOT_PAST);
         a.state = LX_AB_NEVER_ARMED; check("8d a launch that was never armed has no Pilot", lx_ab_pilot(&a, 10600) == LX_PILOT_CLOSED); }
     { /* 9: igniter time and Pilot. AB's time stays the one its sequence got; Pilot waits 5 s after the latest igniter VB can infer */
@@ -95,5 +95,13 @@ int main(void)
         check("9b Pilot 5 s after the latest igniter time", v.outcome == LX_GO && v.late == 40 && !lx_vb_pilot_due(&v, 10039) && lx_vb_pilot_due(&v, 10040));
         v = (lx_vb_t){.boot = 1}; lx_vb_start(&v, 100, 5000, 10000, 0); m = (lx_message_t){.kind = LX_ACCEPTED, .stamp = 100, .boot = 1, .igniter_in = 4960, .ab_state = LX_AB_NEVER_ARMED, .igniter = LX_IGNITER_NO};
         lx_vb_receive(&v, &m, 300, &x); /* 260 ms */ check("9c an answer above the limit is not taken", !v.confirmed && v.reason == (LX_BY_VB | LX_CLOCK)); }
+    { /* 10: late outputs stay off. AB: igniter more than LX_IGNITER_LATE_MS after its time; VB: Pilot more than LX_PILOT_LATE_MS after its time */
+        lx_ab_t a = {.boot = 1, .state = LX_AB_ARMED, .stamp = 100, .igniter_at = 5000};
+        const int in_time = !lx_ab_igniter_late(&a, 5000 + LX_IGNITER_LATE_MS - 1); const int late = lx_ab_igniter_late(&a, 5000 + LX_IGNITER_LATE_MS);
+        check("10a igniter late", in_time && late && LX_IGNITER_LATE_MS + LX_CLOCK_LIMIT_MS <= 500);
+        lx_vb_t v = {.boot = 1}; lx_message_t o; lx_vb_start(&v, 100, 5000, 10000, 0); v.confirmed = true; v.ab_boot = 1; v.outcome = LX_GO; v.late = 30;
+        const int due = lx_vb_pilot_due(&v, 10000 + LX_PILOT_LATE_MS - 1); const int gone = !lx_vb_pilot_due(&v, 10000 + LX_PILOT_LATE_MS);
+        lx_vb_service(&v, 10000 + LX_PILOT_LATE_MS, &o);
+        check("10b Pilot late: stays closed, the igniter is told to stop", due && gone && v.outcome == LX_ENDED && v.reason == (LX_BY_VB | LX_TOO_LATE) && o.kind == LX_CANCEL && LX_PILOT_LATE_MS <= 500 && LX_PILOT_LATE_MS > LX_CLOCK_LIMIT_MS); }
     printf("%d failed\n", fails); return fails != 0;
 }
