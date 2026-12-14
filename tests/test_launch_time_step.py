@@ -47,6 +47,10 @@ static int32_t seds_router_copy_reliable_pending(void *r, uint32_t from, SedsRel
     return n;
 }
 static SedsResult seds_router_complete_reliable(void *r, uint64_t id) { (void)r; link_exchange_complete(LINK_VALVE, id); return SEDS_OK; }
+/* The harness carries sender names as text; the router also matches "@addr:<n>" wire identities. */
+static bool seds_router_sender_matches_station(void *r, const char *s, size_t n, const char *h, size_t hn) {
+    (void)r; return s && n == hn && memcmp(s, h, hn) == 0;
+}
 static SedsResult seds_router_transmit_message_queue(void *r, const SedsPacketView *p) {
     (void)r; assert(p->ty == SEDS_DT_LAUNCH_EXCHANGE && p->num_endpoints == 1 && *p->endpoints == SEDS_EP_ACTUATOR_BOARD);
     if (sdk_full) { sdk_full--; return SEDS_IO; }

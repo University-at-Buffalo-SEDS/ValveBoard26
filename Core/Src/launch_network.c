@@ -21,8 +21,12 @@ static uint32_t g_waiting;
 void launch_network_handle(const SedsPacketView *packet)
 {
     lx_message_t m;
-    if (!packet || !packet->sender || packet->sender_len != sizeof OTHER_BOARD - 1U ||
-        memcmp(packet->sender, OTHER_BOARD, sizeof OTHER_BOARD - 1U) != 0 ||
+    /* On a compact link the sender arrives as its wire identity ("@addr:<n>"),
+     * not the name: match it as the router matches station names (learned
+     * address, else the name's deterministic identity; collisions fail closed). */
+    if (!packet || !packet->sender || !g_router.r ||
+        !seds_router_sender_matches_station(g_router.r, packet->sender, packet->sender_len,
+                                            OTHER_BOARD, sizeof OTHER_BOARD - 1U) ||
         !lx_decode(&m, packet->payload, (uint32_t)packet->payload_len)) return;
     if (g_waiting == INBOX) return; /* The other board sends again. */
     g_inbox[g_waiting].m = m;
