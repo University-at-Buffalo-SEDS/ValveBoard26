@@ -1,0 +1,31 @@
+\sheet{valve}{Fill system / ValveBoard26 / STM32G491}{Valve pressure and power}
+The pressure transducer feeds 12-bit ADC3 channel 5. Each TIM3 update starts one conversion. The configured timer clock, prescaler and period give \(170\,000\,000/(1700\times200)=500\) triggers/s. Circular DMA fills a 16-sample buffer. Two consumers read that same stream.
+\fig{pressure}{The live task takes the newest completed value. The archive takes indices 0, 2, 4 and 6 relative to each completed half. Neither path averages ten samples.}
+\begin{tbl}{L{35mm}ccY}
+\taskhead
+Telemetry & 5 & 13 & Service CAN and router queues. Dispatch local packets, service time and status, then sleep one tick.\\
+Safety & 5 & 4 & Check shared state and link health, then sleep 10 ticks.\\
+Main & 6 & 9 & Consume owned requests, update drivers and publish status. The normal loop sleeps one tick.\\
+Data acquisition & 7 & 7 & After 1~s startup, initialize pressure then power. Check the latest pressure every 20~ms and power every second.\\
+PT SD transmit & 8 & 7 & Wait on a 32-batch capture queue. Build and submit a four-sample packet to DAQ.\\
+\end{tbl}
+\topic{Read the two outputs independently}
+The live reader suppresses output during settling and publishes NaN for an invalid reading afterward. The archive worker takes one batch per 16~ms, or 62.5 packets/s at steady rate. Sequence numbers advance across loss. A full capture queue holds about 512~ms of batches before accounting for work in progress.
+\topic{Sharing the acquisition worker}
+Two LTC2990s provide voltage and current. The conversion wait callback checks pressure and digital signals between I\textsuperscript{2}C polls. A failed bus transaction can still add delay. Rail reports follow the power pass. Digital levels publish on change and refresh after one second. The firmware retries missing monitors on a five-second gate.
+\evidence{\id{main.c}, \id{Drivers/Pressure/pressure_transducer_driver.c}, \id{telemetry_rates.h}, \id{data_acq_thread.c}, \id{pressure_sd.c}, \id{valve_sensors.c} and \id{Drivers/ltc2990.c} under \id{Core/Src}.}
+\sheet{detail}{ValveBoard26 / Data handling}{From DMA half to pressure batch}
+The driver waits 1000 ms after a successful pressure start before accepting settled data. This is separate from the acquisition worker’s initial one-second sleep. Each half-buffer then covers eight sample positions spaced 2 ms apart.
+\fig{handoff}{The interrupt only copies counts and timing information. The transmit worker owns the batch until the SDK accepts it or a terminal error occurs.}
+\begin{tbl}{L{37mm}Y}
+\thd{Byte offsets, little endian}&\thd{Meaning in VALVE\_PRESSURE\_SD\_V1}\\\midrule
+0 and 8 & Two unsigned 64-bit times in ms at the first sample. Uptime is local. Zero Unix time means UTC is unavailable.\\
+16 & Unsigned 32-bit sequence at the first sample. Normally increases by four per batch. A gap can survive a lost half.\\
+20, 26, 32, 38 & Four pairs of a 16-bit raw ADC count and a 32-bit floating-point pressure in psi. Times are 0, 4, 8 and 12 ms after the first point.\\
+\end{tbl}
+\topic{Where a gap can appear}
+A delayed callback checks which half the DMA engine is currently writing. If the completed half has already been reused, it records four lost samples. A full queue can also reject a capture. Once the worker owns a batch, a temporary admission refusal can defer transmission without losing that batch.
+
+For an independent power check, \id{VALVE_POWER_RAILS} carries the 12 V, battery, 7 V, 7 V dump and 3.3 V readings, total current, differential voltage, stored zero and battery voltage at zero capture.
+\note{Trace check}{If the first stamp is 100 ms, expect points at 100, 104, 108 and 112 ms. The next batch starts at 116 ms. Sort by source sequence before classifying a gap.}
+\evidence{\id{pressure_sd.c}, \id{pressure_sd_clock.h}, \id{pressure_sd_wire.h}, \id{pressure_sd_admission.h}, \id{pressure_transducer_driver.h} and \id{valve_sensors.c}.}

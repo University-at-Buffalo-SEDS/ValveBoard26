@@ -1,0 +1,10 @@
+\begin{tikzpicture}[every node/.append style={font=\sffamily\small},block/.style={minimum width=4.5cm,minimum height=1.35cm}]
+\node[src,block] (a) at (-5.55,0) {Completed DMA half\\8 counts};
+\node[box,block] (b) at (0,0) {Check DMA position\\Reject overwritten half};
+\node[buff,block] (c) at (5.55,0) {Copy indices\\0, 2, 4, 6};
+\node[box,block] (d) at (5.55,-2.05) {Queue raw counts\\32 batches};
+\node[sinkbox,block] (e) at (0,-2.05) {Worker adds clocks\\and pressure};
+\node[sinkbox,block] (f) at (-5.55,-2.05) {Submit 44 bytes\\Retain on refusal};
+\draw[lead] (a)--(b);\draw[lead] (b)--(c);\draw[lead] (c)--(d);
+\draw[lead] (d)--(e);\draw[lead] (e)--(f);
+\end{tikzpicture}

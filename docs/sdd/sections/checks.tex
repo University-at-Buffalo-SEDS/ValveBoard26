@@ -1,0 +1,21 @@
+\sheet{checks}{ValveBoard26 / Verification}{Diagnosing a missing reading}
+\id{BOARD_HEALTH} normally runs on a five-second gate. Interpret the 24 unsigned 32-bit words within a single boot. Check the version and flags first. The separate MCU temperature path attempts a reading at most every five seconds.
+\begin{tbl}{L{33mm}Y}
+\thd{Words from 0}&\thd{What to inspect}\\\midrule
+0--6 & Version, flags, low and high uptime, clock frequency, reset and watchdog information.\\
+12 & CAN receive drops. Compare the change across the capture interval.\\
+7--11 & Allocator live, peak and region bytes, failures and memory admission refusals when those features are active.\\
+23 & Health publication failures. Use the pressure counters below for acquisition losses.\\
+\end{tbl}
+\topic{Trace the symptom}
+\begin{tbl}{L{42mm}Y}
+\thd{Observation}&\thd{Next comparison}\\\midrule
+Archive gap & Check \id{g_pressure_sd_late_half_drops} for overwritten halves and \id{g_pressure_sd_capture_drops} for refused queue entries.\\
+Delayed batches & Compare \id{g_pressure_sd_admission_retries}, retained age and \id{g_pressure_sd_published_samples}. Retrying one batch can delay later ones.\\
+Live only & Verify settling, then compare 20 ms checks with DMA completion times. A quiet archive can coexist with fresh live samples.\\
+\end{tbl}
+\topic{Boot and update boundary}
+The board layout in \id{Bootloader/board_config.h} separates the running image, update space and persistent store. The application handles the OTA stream on port 4510. LaunchCore verifies signed production images and selects the boot image. Record the image options and the resolved SEDSnet revision because the build follows its main branch.
+\topic{Verification scope}
+13 selected host tests passed. See the project README for the modules. These checks do not measure bus capacity, task margins or timing on a physical board.
+\evidence{\id{board_health.c}, \id{board_temperature.c}, \id{app_threadx.c}, \id{ota_stream.c}, \id{CMakeLists.txt} and \id{tests/}.}

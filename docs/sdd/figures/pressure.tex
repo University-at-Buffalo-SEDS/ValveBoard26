@@ -1,0 +1,13 @@
+\begin{tikzpicture}
+\node[src,minimum width=4cm] (timer) at (-5.5,0) {\textbf{TIM3 update}\\Every 2 ms};
+\node[box,minimum width=3.8cm] (adc) at (0,0) {\textbf{ADC3}\\500 samples/s};
+\node[buff,minimum width=4cm] (dma) at (5.5,0) {\textbf{DMA ring}\\Two halves of eight};
+\draw[lead] (timer)--(adc);\draw[lead] (adc)--(dma);
+\node[box,minimum width=4.7cm] (live) at (-4.15,-1.95) {Read latest on 20 ms gate};
+\node[box,minimum width=4.7cm] (arch) at (4.15,-1.95) {Copy alternate conversions};
+\draw[lead] (dma.south)--++(0,-.37)-|(live);
+\draw[lead] (dma.south)--++(0,-.37)-|(arch);
+\node[sinkbox,minimum width=4.7cm] (gs) at (-4.15,-3.6) {\textbf{Live pressure, 50 Hz}\\\id{OX_TANK_PRESSURE}};
+\node[sinkbox,minimum width=4.7cm] (daq) at (4.15,-3.6) {\textbf{DAQ archive, 250 Hz}\\\id{VALVE_PRESSURE_SD_V1}};
+\draw[lead] (live)--(gs);\draw[lead] (arch)--(daq);
+\end{tikzpicture}

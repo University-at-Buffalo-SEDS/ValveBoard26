@@ -1,0 +1,25 @@
+\phantomsection\label{guide}\pdfbookmark[0]{Rates and contents}{reading}
+\eyebrow{Fill system / Firmware reference}
+{\sffamily\bfseries\LARGE ValveBoard26 at a glance\par}
+ValveBoard26 measures tank pressure, monitors the supply rails and reports digital and driver state. One circular ADC buffer feeds both the display and the pressure archive.
+\topic{Timing at a glance}
+\begin{tbl}{L{41mm}L{38mm}Y}
+\thd{Signal or service}&\thd{Nominal timing}&\thd{How to interpret it}\\\midrule
+Pressure ADC3 & 500 Hz & TIM3 starts one 12-bit conversion every 2 ms.\\
+DMA half ready & 62.5 events/s & Eight conversions per half, 16 ms apart.\\
+Live pressure & 50 Hz target & Read the most recent completed conversion every 20 ms after settling.\\
+Pressure archive & 250 samples/s & Four retained points per half form one packet every 16 ms.\\
+Rail monitors & 1 s gate & Two LTC2990s share the acquisition worker.\\
+Digital levels & On change & One-second refresh while unchanged.\\
+\end{tbl}
+\note{Reading the rates}{After startup, ten seconds of steady capture should yield 5000 conversions, about 500 live readings and 625 batches containing 2500 archive samples. Compare counts at the same point in the pipeline.}
+\topic{Contents}
+\begin{tbl}{L{38mm}Yr}
+\thd{Section}&\thd{Question}&\thd{Page}\\\midrule
+\nav{valve}{ThreadX tasks}{What runs during the power conversion wait?}
+\nav{detail}{Pressure batches}{How do eight DMA results become four records?}
+\nav{net}{SEDSnet}{Which messages enter or leave the board?}
+\nav{checks}{Diagnostics}{Which counters and tests isolate a gap?}
+\end{tbl}
+ThreadX runs at 1000 ticks/s. Lower priority numbers run first. Stack sizes are allocations. A sleep starts after the preceding work, so a loop can take longer than its sleep.
+\evidence{\id{ValveBoard26} at \id{23d24793be8a} on \id{dev}. Values are derived from this firmware revision. Hardware timing remains unmeasured.}
