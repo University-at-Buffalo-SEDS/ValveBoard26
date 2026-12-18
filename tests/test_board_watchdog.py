@@ -70,6 +70,9 @@ int main(void){
 
     def test_bootloader_feeds_already_running_watchdog(self):
         src=(ROOT/'Bootloader/platform.c').read_text()
-        self.assertIn('void platform_feed_watchdog(void) { IWDG->KR = 0xAAAAU; }',src)
+        self.assertIn('static void feed_iwdg(void) { IWDG->KR = 0xAAAAU; }',src)
+        self.assertRegex(src,r'void platform_feed_watchdog\(void\)\s*\{\s*feed_iwdg\(\);')
+        # Thermal pauses feed the IWDG directly, never through the governor.
+        self.assertIn('launchcore_stm32g4_pause_ms(ms, feed_iwdg);',src)
         self.assertRegex(src,r'void platform_early_init\(void\)\s*\{\s*platform_feed_watchdog\(\);')
         self.assertRegex(src,r'void platform_deinit_before_jump\(void\)\s*\{\s*platform_feed_watchdog\(\);')

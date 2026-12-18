@@ -21,7 +21,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag 32f52fafe88bad91f0884d6c53d6cfe482ee433a)
+set(_launchcore_tag 943eb9bbe753664aec97c435d9e835e9876902c1)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -29,7 +29,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 32f52fafe88bad91f0884d6c53d6cfe482ee433a
+    GIT_TAG 943eb9bbe753664aec97c435d9e835e9876902c1
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
@@ -176,6 +176,15 @@ set(_launchcore_core_sources
 list(TRANSFORM _launchcore_core_sources
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
 
+# The bootloader's thermal protection needs LaunchCore's STM32G4 driver
+# (LaunchCore 3.4.0 or newer).
+set(_launchcore_g4_thermal_source
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/drivers/stm32g4/stm32g4_thermal.c")
+if(NOT EXISTS "${_launchcore_g4_thermal_source}")
+    message(FATAL_ERROR "LaunchCore at ${sedslaunchcore_SOURCE_DIR} has no STM32G4 thermal driver "
+        "(bootloader/drivers/stm32g4/stm32g4_thermal.c): the valve board bootloader needs a newer LaunchCore")
+endif()
+
 set(LAUNCHCORE_BOOTLOADER_TARGET "${CMAKE_PROJECT_NAME}Bootloader")
 add_executable(${LAUNCHCORE_BOOTLOADER_TARGET}
     ${_launchcore_core_sources}
@@ -187,6 +196,10 @@ add_executable(${LAUNCHCORE_BOOTLOADER_TARGET}
     "${CMAKE_SOURCE_DIR}/Bootloader/platform.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c"
+    # Thermal protection (Bootloader/launchcore_config.h, LaunchCore docs/thermal.md).
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal_boot.c"
+    "${_launchcore_g4_thermal_source}"
     "${LAUNCHCORE_SYSTEM_SOURCE}"
     ${LAUNCHCORE_FLASH_SOURCES}
     "${LAUNCHCORE_STARTUP_SOURCE}"
@@ -202,6 +215,8 @@ target_include_directories(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE
 target_compile_definitions(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE
     USE_HAL_DRIVER
     ${LAUNCHCORE_DEVICE_DEFINE}
+    LAUNCHCORE_CONFIG_FILE="launchcore_config.h"
+    LAUNCHCORE_STM32G4_HW=1
 )
 if(LAUNCHCORE_SIGNING)
     launchcore_enable_signing(TARGET ${LAUNCHCORE_BOOTLOADER_TARGET}

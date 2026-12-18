@@ -28,7 +28,11 @@ writer), and a worker check-in does not prove delivery on a disconnected link.
 Install the matching bootloader with the application before enabling the
 watchdog: once started, IWDG survives a warm reset. Board bootloader hooks feed
 it during startup, storage timing, and the application handoff. A bootloader
-that does not service it may enter a reset loop. Bootloader updates require a
+that does not service it may enter a reset loop. The bootloader's thermal power-down (115 C,
+README) starts or re-arms the IWDG at about 4 s before Standby so the board
+restarts by itself; an application built without the watchdog may then see
+IWDG resets until the next power cycle if the IWDG keeps running through that
+reset. Bootloader updates require a
 wired factory flash. Build and native fault tests do not replace hardware
 reset/soak qualification.
 

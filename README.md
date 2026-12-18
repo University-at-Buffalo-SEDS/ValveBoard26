@@ -25,7 +25,7 @@ their arguments without formatting a console message. Station-bound reports
 and formatted buffers use the standard C formatting functions in both builds.
 
 CMake tracks SEDSNet `main` with an on-disk fallback when offline, and fetches
-SEDS LaunchCore 3.3 (pinned commit); no dependency submodules are required.
+SEDS LaunchCore 3.4 (pinned commit); no dependency submodules are required.
 LaunchCore packages factory, application, and `.seds` OTA images according to
 the BSP layout in `Bootloader/board_config.h`.
 
@@ -35,6 +35,19 @@ signs the image and asks for the key passphrase; `--no-sign` builds a bench
 bootloader instead. The 32 KiB bootloader region moved slot A to `0x08008000`:
 boards on the old layout need one wired factory flash. See
 [docs/launchcore-security.md](docs/launchcore-security.md).
+
+Bootloader thermal protection (LaunchCore `docs/thermal.md`, STM32G4 driver,
+LaunchCore 3.4.0 or newer): the bootloader reads the ADC1 temperature sensor with the factory
+calibration, corrected for the real VDDA with VREFINT, and from 90 C slows down
+by pausing the CPU (limit 100 C, faster again at or below 85 C). It never
+changes the clock, which also drives the UART and FDCAN. At 115 C it writes a marker to
+`TAMP->BKP23R` and enters Standby; the IWDG restarts it about every 4 s, and
+while the chip is still at or above 105 C it goes straight back to Standby.
+Boots and installs are never deferred: an install cut off this way resumes
+after the restart. Before the jump the ADC is returned to reset state for the
+application's own setup. Options: `Bootloader/launchcore_config.h`. The
+STM32G491RET6 (temperature suffix 6) has a maximum junction temperature of
+105 C, below the 115 C power-down point.
 
 ```sh
 ./build.py build --release
