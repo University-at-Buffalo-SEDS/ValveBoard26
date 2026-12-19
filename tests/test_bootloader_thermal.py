@@ -20,11 +20,27 @@ class BootloaderThermalTests(unittest.TestCase):
         self.assertEqual(config["LAUNCHCORE_THERMAL_POWER_DOWN"], "1")
         # Pause steps only: HCLK also clocks the UART/FDCAN.
         self.assertEqual(config["LAUNCHCORE_THERMAL_CLOCK_STEPS"], "1u")
-        self.assertEqual(config["LAUNCHCORE_THERMAL_HOT_DC"], "900")
-        self.assertEqual(config["LAUNCHCORE_THERMAL_LIMIT_DC"], "1000")
-        self.assertEqual(config["LAUNCHCORE_THERMAL_COOL_DC"], "850")
-        self.assertEqual(config["LAUNCHCORE_THERMAL_CRITICAL_DC"], "1150")
-        self.assertEqual(config["LAUNCHCORE_THERMAL_RESTART_DC"], "1050")
+        self.assertEqual(config["LAUNCHCORE_THERMAL_HOT_DC"], "800")
+        self.assertEqual(config["LAUNCHCORE_THERMAL_LIMIT_DC"], "900")
+        self.assertEqual(config["LAUNCHCORE_THERMAL_COOL_DC"], "750")
+        self.assertEqual(config["LAUNCHCORE_THERMAL_CRITICAL_DC"], "1000")
+        self.assertEqual(config["LAUNCHCORE_THERMAL_RESTART_DC"], "950")
+
+    def test_thermal_points_are_ordered_below_the_junction_rating(self):
+        config = defines((ROOT / "Bootloader/launchcore_config.h").read_text())
+        dc = {name: int(config["LAUNCHCORE_THERMAL_" + name + "_DC"]) for name in
+              ("COOL", "HOT", "LIMIT", "RESTART", "CRITICAL")}
+        # Speed up at or below 75 C, slow from 80 C, hold at or below 90 C, stay
+        # down while at or above 95 C, power down at 100 C.
+        self.assertLess(dc["COOL"], dc["HOT"])
+        self.assertLess(dc["HOT"], dc["LIMIT"])
+        self.assertLess(dc["LIMIT"], dc["RESTART"])
+        self.assertLess(dc["RESTART"], dc["CRITICAL"])
+        # STM32G491RET6 (temperature suffix 6): 105 C maximum junction.
+        self.assertLess(dc["CRITICAL"], 1050)
+        comment = (ROOT / "Bootloader/launchcore_config.h").read_text()
+        for text in ("from 80 C", "at or below 90 C", "at or below 75 C", "At 100 C", "at or above 95 C"):
+            self.assertIn(text, comment.replace("\n * ", " "))
 
     def test_bootloader_builds_the_thermal_sources(self):
         cmake = BOOTLOADER_CMAKE.read_text()

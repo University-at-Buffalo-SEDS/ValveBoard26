@@ -228,6 +228,10 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Core/Src/board_
 # Low-rate internal die temperature; no separate telemetry stream.
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Core/Src/board_temperature.c)
 
+# The bootloader's boot-info block (LaunchCore docs/boot_info.md): thermal
+# report read once at start-up, information only.
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Core/Src/board_boot_info.c)
+
 # Board-owned explicit manual recovery: strict singleton target, primary-source
 # validation and verified persistent stale-command floor; SDK remains generic.
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE

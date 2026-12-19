@@ -10,7 +10,9 @@
 #include "ota_stream.h"
 #include "can_bus.h"
 #include "main.h"
+#include "board_boot_info.h"
 #include <stdint.h>
+#include <stdio.h>
 
 TX_THREAD telemetry_thread;
 extern TX_THREAD main_thread;
@@ -89,6 +91,27 @@ static void telemetry_report_safety_abort(void)
     thread_comm_safety_report_finish(report_owner.lease, retained);
 }
 
+/* The bootloader's thermal report (board_boot_info.c, read in main()): when
+ * it shows a restart after a thermal power-down or a hot chip, ONE WARNING
+ * text for the ground station.
+ * The text is offered at most once a second until the SDK takes it (the link
+ * may not be up yet), then never again. Information only: nothing else reads
+ * the report. */
+static void telemetry_report_boot_info(void)
+{
+    static uint8_t done, attempted;
+    static ULONG last_attempt;
+    if (done) return;
+    const board_boot_info_t *info = board_boot_info();
+    if (!board_boot_info_warning_due(info)) { done = 1U; return; }
+    const ULONG now = tx_time_get();
+    if (attempted && (ULONG)(now - last_attempt) < TX_TIMER_TICKS_PER_SECOND) return;
+    attempted = 1U; last_attempt = now;
+    char text[BOARD_BOOT_INFO_TEXT_MAX];
+    (void)board_boot_info_format_warning(info, "Valve Board", text, sizeof text);
+    if (log_telemetry_string_asynchronous(SEDS_DT_WARNING, text) == SEDS_OK) done = 1U;
+}
+
 void telemetry_thread_entry(ULONG initial_input)
 {
     (void)ota_stream_register_owner();
@@ -114,6 +137,7 @@ void telemetry_thread_entry(ULONG initial_input)
         launch_network_service();
         telemetry_report_safety_abort();
         telemetry_push_abort_status();
+        telemetry_report_boot_info();
 
         g_sim_main_stack_remaining = stack_remaining(&main_thread);
         g_sim_telemetry_stack_remaining = stack_remaining(&telemetry_thread);

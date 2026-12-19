@@ -21,7 +21,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag 943eb9bbe753664aec97c435d9e835e9876902c1)
+set(_launchcore_tag 25c571639edf8e2db5d918ff8e57a65c430ed6d8)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -29,7 +29,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 943eb9bbe753664aec97c435d9e835e9876902c1
+    GIT_TAG 25c571639edf8e2db5d918ff8e57a65c430ed6d8
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
@@ -148,6 +148,8 @@ if(DEFINED LAUNCHCORE_DELTA_SIZE)
         "${sedslaunchcore_SOURCE_DIR}/update_lib/src/delta_update.c"
         "${sedslaunchcore_SOURCE_DIR}/update_lib/src/confirm_boot.c"
         "${sedslaunchcore_SOURCE_DIR}/update_lib/src/update_status.c"
+        # Reads the bootloader's boot-info block (Core/Src/board_boot_info.c).
+        "${sedslaunchcore_SOURCE_DIR}/update_lib/src/boot_info_read.c"
         "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
         "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c")
     target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
@@ -177,7 +179,7 @@ list(TRANSFORM _launchcore_core_sources
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
 
 # The bootloader's thermal protection needs LaunchCore's STM32G4 driver
-# (LaunchCore 3.4.0 or newer).
+# (added in LaunchCore 3.4.0; the pin is 3.5.0).
 set(_launchcore_g4_thermal_source
     "${sedslaunchcore_SOURCE_DIR}/bootloader/drivers/stm32g4/stm32g4_thermal.c")
 if(NOT EXISTS "${_launchcore_g4_thermal_source}")
@@ -200,6 +202,8 @@ add_executable(${LAUNCHCORE_BOOTLOADER_TARGET}
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/thermal_boot.c"
     "${_launchcore_g4_thermal_source}"
+    # Boot-info handoff to the application (LaunchCore docs/boot_info.md).
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_info.c"
     "${LAUNCHCORE_SYSTEM_SOURCE}"
     ${LAUNCHCORE_FLASH_SOURCES}
     "${LAUNCHCORE_STARTUP_SOURCE}"

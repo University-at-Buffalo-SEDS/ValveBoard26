@@ -22,6 +22,7 @@
 #include "main.h"
 #include "board_watchdog.h"
 #include "board_abort_latch.h"
+#include "board_boot_info.h"
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -125,7 +126,9 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-
+  /* The bootloader's boot-info block, before anything else runs: memory reads
+   * and a CRC only (board_boot_info.h). */
+  board_boot_info_capture();
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/

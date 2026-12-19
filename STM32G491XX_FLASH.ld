@@ -53,9 +53,13 @@
 ENTRY(Reset_Handler)
 
 /* Specify the memory areas */
+/* The first 128 bytes of SRAM hold the LaunchCore boot-info block the
+ * bootloader writes just before the jump (docs/boot_info.md): reserved here
+ * so that nothing in the application uses it. The stack stays at the top. */
 MEMORY
 {
-RAM (xrw)      : ORIGIN = 0x20000000, LENGTH = 112K
+LAUNCHCORE_BOOT_INFO (rw) : ORIGIN = 0x20000000, LENGTH = 128
+RAM (xrw)      : ORIGIN = 0x20000080, LENGTH = 112K - 128
 FLASH (rx)      : ORIGIN = 0x08008200, LENGTH = 0x6FE00
 }
 
@@ -68,6 +72,16 @@ _Min_Stack_Size = 0x400; /* required amount of stack */
 /* Define output sections */
 SECTIONS
 {
+  /* Bootloader-to-application handoff (LaunchCore docs/boot_info.md). No-init:
+   * the startup code neither loads nor zeroes it. */
+  .launchcore_boot_info (NOLOAD) :
+  {
+    __launchcore_boot_info_start = .;
+    . = . + 128;
+    __launchcore_boot_info_end = .;
+  } >LAUNCHCORE_BOOT_INFO
+  __launchcore_boot_info_size = __launchcore_boot_info_end - __launchcore_boot_info_start;
+
   /* The startup code goes first into FLASH */
   .isr_vector :
   {

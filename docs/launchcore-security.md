@@ -1,7 +1,7 @@
 # LaunchCore 3.0 security model
 
 ValveBoard26 runs the SEDS LaunchCore 3.0 security model (LaunchCore
-3.4.0, `943eb9b`, pinned in `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519
+3.5.0, `25c5716`, pinned in `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519
 signature on every application image it installs or boots, and trusts only
 the team signing key. LaunchCore's own documents describe the model in full:
 `docs/security_model.md`, `docs/key_management.md`, `docs/provisioning.md`

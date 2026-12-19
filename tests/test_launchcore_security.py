@@ -246,7 +246,7 @@ class FlashLayout(unittest.TestCase):
             self.assertEqual(int(match.group(2), 16), self.slot_base + self.slot_size - self.vector)
         if not boot_script.is_file() or not app_scripts:
             # Generated from Bootloader/board_config.h at configure time.
-            self.assertIn("launchcore_generate_linker_scripts", cmake)
+            self.assertRegex(cmake, r"launchcore_generate_(?:slot_)?linker_scripts\(")
         offsets = set(re.findall(r"VECT_TAB_OFFSET=(0x[0-9A-Fa-f]+)U", cmake))
         if offsets:  # literal offsets (the FC computes its offset from the vector table)
             self.assertEqual({int(value, 16) for value in offsets}, {self.vector - self.flash_base})

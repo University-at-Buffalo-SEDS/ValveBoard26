@@ -6,10 +6,15 @@ PHDRS
   data PT_LOAD FLAGS(6); /* read + write */
 }
 
+/* The first 128 bytes of SRAM hold the LaunchCore boot-info block the
+ * bootloader writes just before the jump (docs/boot_info.md). The bootloader's
+ * own data, bss and stack stay out of it; the application script reserves the
+ * same block. */
 MEMORY
 {
   FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 32K
-  RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 112K
+  LAUNCHCORE_BOOT_INFO (rw) : ORIGIN = 0x20000000, LENGTH = 128
+  RAM   (rwx) : ORIGIN = 0x20000080, LENGTH = 112K - 128
 }
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
@@ -20,6 +25,13 @@ _Min_Stack_Size = 0x2000;
 
 SECTIONS
 {
+  /* No-init: the startup code neither loads nor zeroes it. */
+  .launchcore_boot_info (NOLOAD) :
+  {
+    __launchcore_boot_info_start = .;
+    . = . + 128;
+    __launchcore_boot_info_end = .;
+  } > LAUNCHCORE_BOOT_INFO :NONE
   .isr_vector : { . = ALIGN(4); KEEP(*(.isr_vector)); . = ALIGN(4); } > FLASH :text
   .text :
   {
