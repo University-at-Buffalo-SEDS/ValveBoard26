@@ -25,6 +25,8 @@ uint32_t captured[24];
 volatile uint32_t g_watchdog_reset_flags=123,g_watchdog_missing_mask=5;
 volatile uint32_t g_telemetry_tlsf_live_bytes=100,g_telemetry_tlsf_peak_bytes=200,g_telemetry_tlsf_region_bytes=4096,g_telemetry_tlsf_failures=7;
 volatile uint32_t g_can_tx_rejected=11,g_can_tx_high_water=12,g_gateway_uart_rx_ring_drops=13;
+volatile uint32_t g_pressure_sd_capture_drops=41,g_pressure_sd_publish_drops=42,g_pressure_sd_deferral_windows=43,g_pressure_sd_max_retained_age_ms=44;
+volatile uint32_t g_data_acq_pressure_publish_refusals=45,g_can_tx_expired=46,g_fdcan_bus_off_count=47;
 volatile uint32_t g_sd_raw_records_enqueued_count=0xf00d1234U,g_sd_raw_records_written_count=15,g_sd_raw_records_dropped_count=16,g_sd_raw_records_flushed_count=17,g_sd_raw_records_io_lost_count=18,g_sd_write_error_count=19,g_sd_max_write_ms=20;
 volatile uint32_t g_sd_enqueued_records=0xf00d1234U,g_sd_written_records=15,g_sd_flushed_records=17,g_sd_format_errors=16,g_sd_lock_contention_drops=18,g_sd_unavailable_drops=19,g_sd_shutdown_lost_records=20,g_sd_write_errors=21;
 void board_temperature_poll(void){}
@@ -57,6 +59,9 @@ int main(void){
  assert((captured[1]&0xffffff00U)==0x17bd0100U);
  assert(calls==2&&captured[23]==1&&captured[0]==1&&captured[4]==1000);
  assert(captured[5]==123&&captured[6]==5&&captured[11]==34&&captured[12]==31);
+ /* delivery counters under the "TXD1" tag */
+ assert(captured[13]==0x31445854U&&captured[14]==41&&captured[15]==42&&captured[16]==43&&captured[17]==44);
+ assert(captured[18]==45&&captured[19]==11&&captured[20]==46&&captured[21]==47&&captured[22]==12);
 #ifdef TELEMETRY_USE_TLSF
  assert((captured[1]&1)&&captured[7]==100&&captured[8]==200&&captured[9]==4096&&captured[10]==7);
 #else

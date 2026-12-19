@@ -213,7 +213,7 @@ is deliberately not sampled.
 | Launch | `FLIGHT_STATE` (Ordered, 16) = LAUNCH | Once, when the sequence starts, stamped at the command's network time | – | `main_thread.c` `start_launch_sequence` |
 | Launch confirmation | `LAUNCH_EXCHANGE` (Unordered, 200) to the Actuator Board | Every 100 ms from the accepted Launch until Pilot opens, or until a cancel is answered | 24 bytes, `launch_exchange.h` | `launch_network.c` |
 | Supply close / AB abort | `ACTUATOR_COMMAND` 12 \| 0x80, 13 \| 0x80, 16 \| 0x80 | On an overpressure relief trip (12 and 13 only, without 16, on an untrusted `[U]` reading). Retried every main-loop pass until accepted. Addressed to the Actuator Board only, so that a missing station cannot hold the later ones back (Ordered type) | – | `main_thread.c:317-333,378` |
-| Health | `BOARD_HEALTH` (Off, 0) | 5 s | uptime, watchdog flags, allocator counters, CAN RX drops, die temperature | `board_health.c:19-56` |
+| Health | `BOARD_HEALTH` (Off, 0) | 5 s | uptime, watchdog flags, allocator counters, CAN RX drops, die temperature, delivery counters (words 13-22, below) | `board_health.c` |
 
 The VB sends no `HEARTBEAT` in flight builds. `sim_probe_emit_heartbeat` is
 compiled only with `SEDS_FIRMWARE_SIM_TEST` (`sim_network_probe.h:120-175`).
@@ -403,3 +403,23 @@ No firmware was changed. Items are ordered by operational impact.
    `pressure_sd.c:20`). A longer congestion or a DAQ outage drops samples.
    Drops are counted in `g_pressure_sd_capture_drops`, but nothing reports them
    over the network.
+
+## Delivery counters (BOARD_HEALTH words 13-22)
+
+Monotonic counts since boot, so the station can tell which stage lost tank-pressure
+data (the 2026-12-13 fire lost the PT on both the DAQ SD copy and the radio for 8.8 s
+while the VB kept sampling; nothing then counted it). Word 13 is the tag `TXD1`
+(0x31445854 little-endian); a report without it has no counters.
+
+| word | counter | meaning |
+|---|---|---|
+| 14 | `g_pressure_sd_capture_drops` | `VALVE_PRESSURE_SD_V1` samples lost because the 32-batch capture queue was full (the sequence number still advances) |
+| 15 | `g_pressure_sd_publish_drops` | samples the router refused for another reason than admission |
+| 16 | `g_pressure_sd_deferral_windows` | 1 ms retries while the reliable-window admission was closed |
+| 17 | `g_pressure_sd_max_retained_age_ms` | longest time one batch waited for admission, ms |
+| 18 | `g_data_acq_pressure_publish_refusals` | `OX_TANK_PRESSURE` publishes the router refused (the sample is lost) |
+| 19 | `g_can_tx_rejected` | CAN frames refused by the CAN TX queue |
+| 20 | `g_can_tx_expired` | CAN frames dropped after 1000 ms in the CAN TX queue |
+| 21 | `g_fdcan_bus_off_count` | FDCAN bus-off recoveries (each clears the CAN TX queue) |
+| 22 | `g_can_tx_high_water` | CAN TX queue high-water mark |
+

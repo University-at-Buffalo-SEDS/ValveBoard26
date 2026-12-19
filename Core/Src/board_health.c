@@ -13,6 +13,15 @@
 extern volatile uint32_t g_telemetry_tlsf_live_bytes, g_telemetry_tlsf_peak_bytes, g_telemetry_tlsf_region_bytes, g_telemetry_tlsf_failures;
 #endif
 extern uint32_t board_health_can_rx_drops(void);
+/* Delivery counters (monotonic since boot), reported in words 13..21 under
+ * the "TXD1" tag so the station can tell which stage lost tank-pressure
+ * data (docs/data-pipeline.md "Delivery counters"). Read only here. */
+extern volatile uint32_t g_pressure_sd_capture_drops, g_pressure_sd_publish_drops,
+    g_pressure_sd_deferral_windows, g_pressure_sd_max_retained_age_ms;
+extern volatile uint32_t g_can_tx_rejected, g_can_tx_expired, g_can_tx_high_water;
+extern volatile uint32_t g_fdcan_bus_off_count;
+extern volatile uint32_t g_data_acq_pressure_publish_refusals;
+#define BOARD_HEALTH_TXD_TAG 0x31445854U /* "TXD1" little-endian */
 extern int telemetry_router_enter(void);
 extern int telemetry_router_leave(void);
 
@@ -39,6 +48,16 @@ void board_health_poll(SedsRouter *router)
   words[9] = g_telemetry_tlsf_region_bytes; words[10] = g_telemetry_tlsf_failures;
 #endif
   words[12] = board_health_can_rx_drops();
+  words[13] = BOARD_HEALTH_TXD_TAG;
+  words[14] = g_pressure_sd_capture_drops;
+  words[15] = g_pressure_sd_publish_drops;
+  words[16] = g_pressure_sd_deferral_windows;
+  words[17] = g_pressure_sd_max_retained_age_ms;
+  words[18] = g_data_acq_pressure_publish_refusals;
+  words[19] = g_can_tx_rejected;
+  words[20] = g_can_tx_expired;
+  words[21] = g_fdcan_bus_off_count;
+  words[22] = g_can_tx_high_water;
   __set_PRIMASK(saved);
   words[11] = (uint32_t)seds_memory_admission_rejected();
   words[23] = failures;

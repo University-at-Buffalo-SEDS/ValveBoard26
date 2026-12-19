@@ -49,6 +49,8 @@ static volatile uint32_t data_acq_pressure_init_fail_count;
 static volatile uint32_t data_acq_pressure_read_fail_count;
 static volatile uint32_t data_acq_cycle_count;
 static volatile uint32_t data_acq_power_reconfig_count;
+/* OX_TANK_PRESSURE publishes the router refused (BOARD_HEALTH word 18). */
+volatile uint32_t g_data_acq_pressure_publish_refusals;
 static ULONG data_acq_last_power_ticks;
 static ULONG data_acq_last_power_retry_ticks;
 static ULONG data_acq_last_pressure_ticks;
@@ -180,9 +182,12 @@ static void data_acq_report_pressure(void)
          * published as NaN, never as the clamped 2000 psi: no consumer may
          * take a railed or disconnected transducer for tank pressure. */
         const float published = snapshot.valid ? sample.pressure : NAN;
-        if (!settling)
-            (void)log_telemetry_asynchronous(SEDS_DT_OX_TANK_PRESSURE, &published, 1U,
-                                             sizeof(published));
+        /* A refused publish is a lost telemetry sample: counted for
+         * BOARD_HEALTH word 18 ("TXD1"), nothing else changes. */
+        if (!settling &&
+            log_telemetry_asynchronous(SEDS_DT_OX_TANK_PRESSURE, &published, 1U,
+                                       sizeof(published)) != SEDS_OK)
+            g_data_acq_pressure_publish_refusals++;
 #endif
     } else {
         data_acq_pressure_read_fail_count++;
