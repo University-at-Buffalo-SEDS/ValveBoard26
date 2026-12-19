@@ -1,6 +1,18 @@
 #pragma once
 
-/* LaunchCore build options for the valve board bootloader (LAUNCHCORE_CONFIG_FILE). */
+/* LaunchCore build options for the valve board (LAUNCHCORE_CONFIG_FILE). The
+ * bootloader and the application's LaunchCore sources both include it. */
+
+/* Bootloader version (LaunchCore config.h): a bundle carrying a newer one is
+ * installed, and the boot-info block reports it. Boards before LaunchCore 4 ran
+ * the default, 1. Raise it with every bootloader release. */
+#define LAUNCHCORE_BOOTLOADER_VERSION 2u
+
+/* One bootloader, no first stage (LaunchCore 4 requires saying so; see
+ * docs/two_bootloader_copies.md there). Two copies do not fit: the bootloader
+ * is about 24 KiB of the 32 KiB region, a 2 KiB first stage plus two copies
+ * would need about 52 KiB, and slot A has no room to give. */
+#define LAUNCHCORE_BOOTLOADER_COPIES 0
 
 /* Thermal protection (LaunchCore docs/thermal.md, STM32G4 driver): the
  * bootloader slows the chip from 80 C, holds it at or below 90 C and speeds
