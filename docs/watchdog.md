@@ -30,7 +30,7 @@ watchdog: once started, IWDG survives a warm reset. Board bootloader hooks feed
 it during startup, storage timing, and the application handoff. A bootloader
 that does not service it may enter a reset loop. The bootloader's thermal power-down (100 C,
 README) starts or re-arms the IWDG at about 4 s before Standby so the board
-restarts by itself; an application built without the watchdog may then see
+restarts by itself (this needs option bit IWDG_STDBY = 1, the factory default, so the IWDG keeps running in Standby; with it cleared the board stays off until power is cycled); an application built without the watchdog may then see
 IWDG resets until the next power cycle if the IWDG keeps running through that
 reset. Bootloader updates require a
 wired factory flash. Build and native fault tests do not replace hardware

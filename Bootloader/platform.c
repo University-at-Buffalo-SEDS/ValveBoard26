@@ -16,7 +16,7 @@ static void feed_iwdg(void) { IWDG->KR = 0xAAAAU; }
 #if LAUNCHCORE_THERMAL
 /* Thermal protection (Bootloader/launchcore_config.h): LaunchCore's STM32G4
  * driver. ADC1 temperature sensor with the factory calibration and VREFINT,
- * pause steps only, Standby with an IWDG wake-up at 115 C. */
+ * pause steps only, Standby with an IWDG wake-up at 100 C. */
 int16_t platform_thermal_read_dc(void) { return launchcore_stm32g4_adc_read_dc(); }
 void platform_thermal_set_clock_step(uint8_t clock_step) { (void)clock_step; }
 

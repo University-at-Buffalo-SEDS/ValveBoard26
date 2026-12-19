@@ -59,8 +59,10 @@ flags. When the flags say the board restarted after a thermal power-down or the
 chip was hot (80 C or more) in the bootloader, the application sends one
 `WARNING` text to the ground station after boot. It is information only: no
 valve, actuator, launch, abort, link-loss or watchdog behaviour depends on it.
-A block that is missing or fails its CRC (for example after a debugger load
-that bypassed the bootloader) means "nothing known".
+A block that is missing or fails its CRC (for example after a power cycle with
+no bootloader run) means "nothing known". SRAM keeps its contents over a reset, so an app started
+by a debugger without the bootloader may see the previous boot's block and
+send the warning again (debug only).
 
 ```sh
 ./build.py build --release
