@@ -1,5 +1,5 @@
-"""Valve Board sensor reporting: U6 no-load zero, VALVE_SIGNALS cadence, and
-the reporting-only contract.
+"""Valve Board sensor reporting: U6 no-load zero, VALVE_SIGNALS debounce and
+rate limit, and the reporting-only contract.
 
 The pure module (Core/Inc/valve_sensors.h) is compiled on the host as is.
 Host logic evidence only: no MCU timing, LTC2990 or flash hardware.
@@ -98,17 +98,87 @@ int main(void){
  assert(fabsf(0.015f * (10000.0f / 81500.0f) * APV - 0.75f) < 1e-4f);
  printf("current ok\n");
 
- /* VALVE_SIGNALS: first sample, any change, and once a second. */
+ /* VALVE_SIGNALS rate limit: first sample, a change after the 500 ms gap,
+  * and once a second. */
  valve_signals_t s = {0};
  assert(valve_signals_due(&s, 0x00U, 5U));
  valve_signals_mark_sent(&s, 0x01U, 5U);
  assert(!valve_signals_due(&s, 0x01U, 20U) && !valve_signals_due(&s, 0x01U, 1004U));
- assert(valve_signals_due(&s, 0x11U, 25U));
+ assert(!valve_signals_due(&s, 0x11U, 25U) && !valve_signals_due(&s, 0x11U, 504U));
+ assert(valve_signals_due(&s, 0x11U, 505U));
  assert(valve_signals_due(&s, 0x01U, 1005U));
  /* A refused publication is not marked: the change is offered again. */
- assert(valve_signals_due(&s, 0x11U, 26U));
+ assert(valve_signals_due(&s, 0x11U, 506U));
  valve_signals_mark_sent(&s, 0x01U, UINT32_MAX - 10U);
  assert(!valve_signals_due(&s, 0x01U, 500U) && valve_signals_due(&s, 0x01U, 990U));
+ assert(!valve_signals_due(&s, 0x03U, 400U) && valve_signals_due(&s, 0x03U, 490U));
+
+ /* Debounce: the first sample is taken as is (boot report). */
+ valve_signals_t d = {0};
+ assert(valve_signals_debounce(&d, 0x05U, 0U) == 0x05U);
+ valve_signals_mark_sent(&d, 0x05U, 0U);
+ /* Chatter shorter than 100 ms on PC6 (bit 1) is never reported. */
+ for (uint32_t t = 2U; t < 2000U; t += 2U)
+  assert(valve_signals_debounce(&d, (uint8_t)(0x05U | ((t / 2U) % 3U == 0U ? 0x02U : 0U)), t) == 0x05U);
+ /* A real change on PB12 (bit 2 low) counts after 100 ms, not before. */
+ assert(valve_signals_debounce(&d, 0x01U, 3000U) == 0x05U);
+ assert(valve_signals_debounce(&d, 0x01U, 3099U) == 0x05U);
+ assert(valve_signals_debounce(&d, 0x01U, 3100U) == 0x01U);
+ /* A glitch back restarts the time; returning to the stable level is no change. */
+ assert(valve_signals_debounce(&d, 0x05U, 3200U) == 0x01U);
+ assert(valve_signals_debounce(&d, 0x01U, 3210U) == 0x01U);
+ assert(valve_signals_debounce(&d, 0x05U, 3220U) == 0x01U);
+ assert(valve_signals_debounce(&d, 0x05U, 3319U) == 0x01U);
+ assert(valve_signals_debounce(&d, 0x05U, 3320U) == 0x05U);
+ /* One chattering pin does not hold back another pin's real change. */
+ for (uint32_t t = 4000U; t < 4200U; t += 20U)
+  (void)valve_signals_debounce(&d, (uint8_t)(0x0DU | ((t / 20U) & 1U ? 0x02U : 0U)), t);
+ assert((valve_signals_debounce(&d, 0x0FU, 4200U) & 0x0EU) == 0x0CU);
+ /* The pilot command latch (bit 4) is not debounced. */
+ assert(valve_signals_debounce(&d, 0x1DU, 4220U) == 0x1DU);
+ assert(valve_signals_debounce(&d, 0x0DU, 4240U) == 0x0DU);
+
+ /* Poll loop as on the board (20 ms passes): random chatter on the three
+  * unpulled pins for 60 s, then they settle. Sends never come closer than
+  * 500 ms, and the settled state is the last one sent. */
+ {
+  valve_signals_t g = {0};
+  uint32_t seed = 12345U, sends = 0U, last = 0U, prev_send = 0U;
+  uint8_t have = 0U;
+  for (uint32_t t = 0U; t < 62000U; t += 20U) {
+   seed = seed * 1103515245U + 12345U;
+   uint8_t raw = t < 60000U ? (uint8_t)(0x01U | ((seed >> 16) & 0x0EU)) : 0x0BU;
+   uint8_t bits = valve_signals_debounce(&g, raw, t);
+   if (valve_signals_due(&g, bits, t)) {
+    if (have) assert(t - prev_send >= VALVE_SIGNALS_MIN_GAP_MS);
+    valve_signals_mark_sent(&g, bits, t);
+    prev_send = t; have = 1U; ++sends; last = bits;
+   }
+  }
+  /* Before: a change about every pass (up to 50/s). Now at most 2/s. */
+  assert(sends <= 62000U / VALVE_SIGNALS_MIN_GAP_MS + 1U);
+  assert(last == 0x0BU);
+  printf("chatter sends %u in 62 s\n", (unsigned)sends);
+ }
+ /* Under the rate limit the newest state is the one sent: changes at 10 ms,
+  * 150 ms and 300 ms after a send all fall inside the gap; at 500 ms the
+  * latest debounced state goes out. */
+ {
+  valve_signals_t r = {0};
+  (void)valve_signals_debounce(&r, 0x00U, 0U);
+  valve_signals_mark_sent(&r, 0x00U, 0U);
+  uint8_t sent_bits = 0xFFU;
+  uint32_t sent_at = 0U;
+  for (uint32_t t = 20U; t <= 1000U; t += 20U) {
+   uint8_t raw = t < 150U ? 0x02U : (t < 300U ? 0x06U : 0x0EU);
+   uint8_t bits = valve_signals_debounce(&r, raw, t);
+   if (valve_signals_due(&r, bits, t)) {
+    if (sent_bits == 0xFFU) { sent_bits = bits; sent_at = t; }
+    valve_signals_mark_sent(&r, bits, t);
+   }
+  }
+  assert(sent_at == 500U && sent_bits == 0x0EU);
+ }
  float v[VALVE_SIGNALS_COUNT];
  valve_signals_values(0x15U, v);
  assert(v[0] == 1.0f && v[1] == 0.0f && v[2] == 1.0f && v[3] == 0.0f && v[4] == 1.0f);

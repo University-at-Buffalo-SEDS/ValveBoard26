@@ -10,7 +10,8 @@
  *   U7's own VCC (the 3.3 V rail), the corrected U6 total current, the raw U6
  *   differential and the stored no-load zero with the VBATT it was taken at.
  * - VALVE_SIGNALS f32[5], 0/1 levels: the umbilical inputs and the pilot
- *   solenoid command, sent on any change (checked every 20 ms) and every 1 s.
+ *   solenoid command. The pins are debounced and the sends rate-limited
+ *   (below); sent on a debounced change and every 1 s.
  *
  * Reporting only. Nothing here feeds a valve, abort or interlock decision. */
 #include <math.h>
@@ -42,19 +43,63 @@ enum {
 };
 
 #define VALVE_SIGNALS_PERIOD_MS 1000U
+/* A pin bit counts as changed only after it reads the new level for this
+ * long. The inputs are continuity and umbilical valve/limit lines: contact
+ * bounce lasts a few ms (well under 20 ms), and a person watching the
+ * station needs no faster view. PC6/PB12/PC7 have no pull, so an undriven
+ * line reads at random; it must now hold one level over about five 20 ms
+ * passes before it is reported. Reporting only: the safety thread reads
+ * continuity itself (continuity_debounce.h) and is not delayed by this. */
+#define VALVE_SIGNALS_DEBOUNCE_MS 100U
+/* At most one VALVE_SIGNALS per this gap. VALVE_SIGNALS is reliable, and in
+ * the 12-13 fire per-change sends crowded the reliable window that the tank
+ * PT SD record needs. 500 ms caps it at twice the 1 s refresh. The newest
+ * debounced state goes out as soon as the gap allows, so the final state is
+ * never lost. */
+#define VALVE_SIGNALS_MIN_GAP_MS 500U
+/* The four pin bits. Bit 4 is the firmware's own output latch, which does not
+ * bounce: it is reported without the debounce (still rate-limited). */
+#define VALVE_SIGNALS_PIN_MASK 0x0FU
 
 typedef struct {
-    uint8_t last_bits;
+    uint8_t last_bits;   /* last accepted publication */
     uint8_t sent;
+    uint8_t raw;         /* previous raw sample */
+    uint8_t stable;      /* debounced bits */
     uint32_t last_sent_ms;
+    uint32_t raw_since_ms[4]; /* when each pin bit last changed raw level */
 } valve_signals_t;
 
-/* 1 when VALVE_SIGNALS should go out now: the first sample, any change, or
- * a full period since the last accepted publication. */
+/* Debounced bits from one raw sample. Until the first publication is
+ * accepted the raw sample is taken as is (the boot report). */
+static inline uint8_t valve_signals_debounce(valve_signals_t *s, uint8_t raw, uint32_t now_ms)
+{
+    if (!s->sent) {
+        s->raw = raw;
+        s->stable = raw;
+        return raw;
+    }
+    for (unsigned i = 0U; i < 4U; ++i) {
+        const uint8_t m = (uint8_t)(1U << i);
+        if ((raw ^ s->raw) & m)
+            s->raw_since_ms[i] = now_ms;
+        else if (((raw ^ s->stable) & m) &&
+                 (uint32_t)(now_ms - s->raw_since_ms[i]) >= VALVE_SIGNALS_DEBOUNCE_MS)
+            s->stable ^= m;
+    }
+    s->raw = raw;
+    s->stable = (uint8_t)((s->stable & VALVE_SIGNALS_PIN_MASK) | (raw & ~VALVE_SIGNALS_PIN_MASK));
+    return s->stable;
+}
+
+/* 1 when VALVE_SIGNALS should go out now: the first sample, a debounced
+ * change once VALVE_SIGNALS_MIN_GAP_MS has passed since the last accepted
+ * publication, or a full period since it. */
 static inline uint8_t valve_signals_due(const valve_signals_t *s, uint8_t bits, uint32_t now_ms)
 {
-    return (uint8_t)(!s->sent || bits != s->last_bits ||
-                     (uint32_t)(now_ms - s->last_sent_ms) >= VALVE_SIGNALS_PERIOD_MS);
+    const uint32_t age = now_ms - s->last_sent_ms;
+    return (uint8_t)(!s->sent || (bits != s->last_bits && age >= VALVE_SIGNALS_MIN_GAP_MS) ||
+                     age >= VALVE_SIGNALS_PERIOD_MS);
 }
 
 /* Call only after the publication was accepted, so a refused change is

@@ -38,7 +38,7 @@ flowchart LR
   ISR -->|"TX_QUEUE, 32 batches"| SDT["PT SD transmit thread"]
   DAQT -->|"overpressure_sample_t snapshot"| MAIN["Main thread<br/>overpressure, vent, valves"]
   SAFE -->|"abort request, continuity-loss time"| MAIN
-  DAQT -->|"OX_TANK_PRESSURE 50 Hz<br/>BATTERY_VOLTAGE/CURRENT, VALVE_POWER_RAILS 1 Hz<br/>VALVE_SIGNALS on change + 1 Hz"| ROUTER["SEDSnet router<br/>Telemetry thread"]
+  DAQT -->|"OX_TANK_PRESSURE 50 Hz<br/>BATTERY_VOLTAGE/CURRENT, VALVE_POWER_RAILS 1 Hz<br/>VALVE_SIGNALS on debounced change (≤ 2/s) + 1 Hz"| ROUTER["SEDSnet router<br/>Telemetry thread"]
   SDT -->|"VALVE_PRESSURE_SD_V1 62.5 pkt/s"| ROUTER
   MAIN -->|"UMBILICAL_STATUS, WARNING, ACTUATOR_COMMAND, FLIGHT_STATE"| ROUTER
   HEALTH -->|"BOARD_HEALTH 0.2 Hz"| ROUTER
@@ -74,7 +74,7 @@ sequenceDiagram
     ACQ->>NET: BATTERY_VOLTAGE, BATTERY_CURRENT, VALVE_POWER_RAILS (LTC2990)
   end
   loop every 20 ms (and during LTC2990 waits)
-    ACQ->>NET: VALVE_SIGNALS when a level changed, else every 1 s
+    ACQ->>NET: VALVE_SIGNALS on a debounced change (at most one per 500 ms), else every 1 s
   end
   loop every 10 ms
     SAFE->>SAFE: heartbeat age, continuity pin
@@ -138,7 +138,7 @@ that is about 3.54 Mbit/s.
 | Processing | linear: `psi = (code − 0)·2000/(3103 − 0)`. Codes ≤ 8 give 0 psi; result clamped to 0–2000 (`pressure_transducer_driver.c:6-28,77-103`). Not published for 1000 ms after ADC start (`PRESSURE_TRANSDUCER_SETTLE_MS`) | same conversion, done in the thread (`pressure_sd.c:195`). The ISR drops samples during the settle window (`pressure_sd.c:76`) | `code·5/16384·5.7` (`ltc2990.h:25,31`, `ltc2990.c:281-299`) | `code·19.42 µV/(0.02·10k/81.5k)`, then `·0.58047616 − 1.4267476`; with a stored no-load zero `(V1 − V2 − zero)·407.5 A/V·0.58047616` (`valve_sensors.h` `valve_current_amps`) (`ltc2990.h:35-43`, `ltc2990.c:301-311,358-368`). NaN is dropped (`ltc2990.c:23-26`) | `GPIO_PIN_SET` = present (`safety_thread.c:20-22`) | factory TS_CAL1/2 and VREFINT_CAL (`board_temperature.c:19-29`) |
 | Units / calibration | psi, fixed in firmware. No runtime calibration. Load-cell temperature compensation does not apply | psi plus raw 12-bit code | V | A; no-load zero captured on command ([hardware/total-current-sense.md](hardware/total-current-sense.md)) | – | 0.01 °C, packed into health word 1 |
 | SD save | none on the VB | DAQ SD, every sample (see §4.3) | none | none | none | none |
-| Network type | `OX_TANK_PRESSURE` (id 265512518, f32×1; was `FUEL_TANK_PRESSURE`, id 79920485). An invalid sample (clamped, full scale or miscalibrated) is sent as NaN, never as 2000 psi | `VALVE_PRESSURE_SD_V1` (id 157797238, u8×44) | `BATTERY_VOLTAGE` f32×1; also `VALVE_POWER_RAILS`[1] | `BATTERY_CURRENT` f32×1; also `VALVE_POWER_RAILS`[5] with the raw differential and zero | raw level in `VALVE_SIGNALS`[0]; abort reasons and vent warnings carry the debounced state | `BOARD_HEALTH` u32×24 word 1 bits 16–31 |
+| Network type | `OX_TANK_PRESSURE` (id 265512518, f32×1; was `FUEL_TANK_PRESSURE`, id 79920485). An invalid sample (clamped, full scale or miscalibrated) is sent as NaN, never as 2000 psi | `VALVE_PRESSURE_SD_V1` (id 157797238, u8×44) | `BATTERY_VOLTAGE` f32×1; also `VALVE_POWER_RAILS`[1] | `BATTERY_CURRENT` f32×1; also `VALVE_POWER_RAILS`[5] with the raw differential and zero | level in `VALVE_SIGNALS`[0] (100 ms reporting debounce); abort reasons and vent warnings carry the debounced state | `BOARD_HEALTH` u32×24 word 1 bits 16–31 |
 | Send rate | 50 Hz producer target (`telemetry_rates.h:5-7`) | one packet per 16 ms half ring (62.5 pkt/s, 4 samples each) | 1 Hz | 1 Hz | – | every 5 s (`board_health.c:27`) |
 | Reliability / priority | reliable Off, priority 0, endpoints GROUND_STATION + SD_CARD (`config/sedsnet.json`) | reliable Unordered, priority 0, endpoint VALVE_PRESSURE_LOG only | Unordered, 0 | Unordered, 0 | – | Off, 0 |
 | Egress policy | queued (`seds_router_log_queue_typed`, `telemetry.c:1527-1548`). CAN data band `0x106` (`board_can_priority.h:20-21`). The CAN TX queue drops frames older than 1000 ms (`can_tx_queue.c:11,105-108`) | Admission is refused while committed reliable traffic ≥ window − max(4, 25 %) (`pressure_sd_admission.h:254-293`). A refused batch keeps its bytes and clocks and retries every 1 ms; each call has a 200 ms budget (`pressure_sd.c:124-171,204-215`). Overflow of the 32-batch capture queue is a counted loss | queued, data band | queued, data band | – | `seds_router_log_bytes_ex(..., true)` (`board_health.c:49`) |
@@ -179,12 +179,28 @@ NaN marks a value that was not read.
 
 `VALVE_SIGNALS` (f32 × 5, id 194638320), each 0.0 or 1.0 (pin high = 1).
 The Data Acquisition thread reads the pins every pass (20 ms) and inside
-LTC2990 conversion waits; it sends on any change and otherwise every 1 s.
-A refused publication is offered again on the next pass.
+LTC2990 conversion waits. A pin bit counts as changed only after it has read
+the new level for `VALVE_SIGNALS_DEBOUNCE_MS` (100 ms): contact bounce is a
+few ms, and an unpulled line (PC6, PB12, PC7) that reads at random must hold
+one level over about five passes. A debounced change is sent at most once per
+`VALVE_SIGNALS_MIN_GAP_MS` (500 ms) after the last accepted publication, and
+always with the newest debounced state, so the final state is never lost;
+otherwise the state is sent every 1 s. The pilot solenoid command (index 4) is
+the firmware's own output latch and is not debounced, only rate-limited. A
+refused publication is offered again on the next pass.
+
+`VALVE_SIGNALS` is reliable. Before this limit it went out on every raw bit
+change, and in the 12-13 fire a chattering unpulled input during the
+`VALVE_COMMAND` sequence crowded the reliable window that the tank PT SD
+record (`VALVE_PRESSURE_SD_V1`) needs, so the tank PT stopped from about
+T−9.6 s. It is now at most two per second.
+Only the station reads it (display and the test-fire CSV); no board and no
+safety decision uses it. The safety thread reads continuity itself with its
+own debounce (`continuity_debounce.h`), which this does not delay.
 
 | Index | Signal | Pin |
 |---|---|---|
-| 0 | Continuity (raw level, before the safety thread's debounce) | PB15, pull-down |
+| 0 | Continuity (reporting debounce only, separate from the safety thread's) | PB15, pull-down |
 | 1 | N.O. signal | PC6, umbilical J7 pin 3, input, no pull |
 | 2 | Dump signal | PB12, umbilical J7 pin 5, input, no pull |
 | 3 | Pilot signal | PC7, umbilical J7 pin 4, input, no pull |

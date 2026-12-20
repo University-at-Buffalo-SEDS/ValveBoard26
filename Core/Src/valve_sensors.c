@@ -144,13 +144,14 @@ void valve_sensors_power_pass(const float rails[4], float vcc_v, float diff_v)
 
 void valve_sensors_poll_signals(void)
 {
-    const uint8_t bits = (uint8_t)(
+    const uint8_t raw = (uint8_t)(
         ((HAL_GPIO_ReadPin(Continuity_GPIO_Port, Continuity_Pin) == GPIO_PIN_SET) << VALVE_SIGNAL_CONTINUITY) |
         ((HAL_GPIO_ReadPin(NO_SIGNAL_GPIO_Port, NO_SIGNAL_Pin) == GPIO_PIN_SET) << VALVE_SIGNAL_NO) |
         ((HAL_GPIO_ReadPin(DUMP_SIGNAL_GPIO_Port, DUMP_SIGNAL_Pin) == GPIO_PIN_SET) << VALVE_SIGNAL_DUMP) |
         ((HAL_GPIO_ReadPin(PILOT_SIGNAL_GPIO_Port, PILOT_SIGNAL_Pin) == GPIO_PIN_SET) << VALVE_SIGNAL_PILOT) |
         (pilot_commanded() << VALVE_SIGNAL_PILOT_COMMAND));
     const uint32_t now = HAL_GetTick();
+    const uint8_t bits = valve_signals_debounce(&g_signals, raw, now);
     if (!valve_signals_due(&g_signals, bits, now)) return;
 #ifdef TELEMETRY_ENABLED
     float values[VALVE_SIGNALS_COUNT];

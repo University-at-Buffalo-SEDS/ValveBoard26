@@ -16,7 +16,7 @@ float valve_sensors_total_current_a(float diff_v);
  * diff_v = U6 V1-V2. Advances a requested zero capture and publishes
  * VALVE_POWER_RAILS. */
 void valve_sensors_power_pass(const float rails[4], float vcc_v, float diff_v);
-/* Every Data Acquisition pass (and LTC2990 wait): VALVE_SIGNALS on change
- * and every second. */
+/* Every Data Acquisition pass (and LTC2990 wait): VALVE_SIGNALS on a
+ * debounced change (at most one per 500 ms) and every second. */
 void valve_sensors_poll_signals(void);
 #endif
