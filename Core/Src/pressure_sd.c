@@ -40,36 +40,6 @@ volatile uint32_t g_pressure_sd_deferred_batches;
 volatile uint32_t g_pressure_sd_deferral_windows;
 volatile uint32_t g_pressure_sd_max_retained_age_ms;
 
-#ifdef SEDS_FIRMWARE_SIM_TEST
-/* Passive simulator-only observations; no queue, wait or publication policy. */
-volatile uint32_t g_pressure_sd_capture_queue_high_water;
-volatile uint32_t g_pressure_sd_max_dequeue_gap_ms;
-volatile uint32_t g_pressure_sd_encode_failures;
-volatile int32_t g_pressure_sd_last_publish_status;
-volatile int32_t g_pressure_sd_last_non_ok_publish_status;
-volatile uint32_t g_pressure_sd_non_ok_publications;
-volatile uint32_t g_pressure_sd_retry_deadline_exits;
-volatile uint32_t g_pressure_sd_max_sdk_call_ms;
-volatile uint32_t g_pressure_sd_sdk_call_stage;
-volatile uint32_t g_pressure_sd_max_sdk_call_stage;
-volatile uint32_t g_pressure_sd_last_non_ok_stage;
-volatile uint32_t g_pressure_sd_archive_refusals;
-volatile uint32_t g_pressure_sd_enqueue_refusals;
-static uint32_t observed_dequeue_ms;
-static uint8_t observed_dequeue_once;
-static void observe_sdk_call(uint32_t started, uint32_t stage, SedsResult result)
-{
-    const uint32_t elapsed=HAL_GetTick()-started;
-    if(elapsed>g_pressure_sd_max_sdk_call_ms){
-        g_pressure_sd_max_sdk_call_ms=elapsed;
-        g_pressure_sd_max_sdk_call_stage=stage;
-    }
-    if(result!=SEDS_OK)g_pressure_sd_last_non_ok_stage=stage;
-    if(result==SEDS_IO && stage==2U)++g_pressure_sd_archive_refusals;
-    if(result==SEDS_IO && stage==3U)++g_pressure_sd_enqueue_refusals;
-    g_pressure_sd_sdk_call_stage=0U;
-}
-#endif
 
 static void capture(ADC_HandleTypeDef *adc, unsigned offset)
 {
@@ -108,11 +78,6 @@ static void capture(ADC_HandleTypeDef *adc, unsigned offset)
     captured_once=1;sequence=item.first_sequence+4U;
     g_pressure_sd_captured_samples+=4U;
     if(tx_queue_send(&queue,&item,TX_NO_WAIT)!=TX_SUCCESS)g_pressure_sd_capture_drops+=4U;
-#ifdef SEDS_FIRMWARE_SIM_TEST
-    /* ISR owns execution here; a newly awakened worker runs after ISR exit. */
-    if(queue.tx_queue_enqueued>g_pressure_sd_capture_queue_high_water)
-        g_pressure_sd_capture_queue_high_water=queue.tx_queue_enqueued;
-#endif
 }
 void HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *adc){capture(adc,0);}
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *adc){capture(adc,8);}
@@ -128,42 +93,16 @@ static SedsResult publish_batch(const uint8_t *wire)
     for(;;){
         SedsResult result=SEDS_OK;
         if (g_router.r == NULL) {
-#ifdef SEDS_FIRMWARE_SIM_TEST
-            const uint32_t before=HAL_GetTick();g_pressure_sd_sdk_call_stage=1U;
-#endif
             result=init_telemetry_router();
-#ifdef SEDS_FIRMWARE_SIM_TEST
-            observe_sdk_call(before,1U,result);
-#endif
         }
         if (result==SEDS_OK) {
-#ifdef SEDS_FIRMWARE_SIM_TEST
-            const uint32_t before=HAL_GetTick();g_pressure_sd_sdk_call_stage=2U;
-#endif
             result=pressure_sd_archive_admission(g_router.r);
-#ifdef SEDS_FIRMWARE_SIM_TEST
-            observe_sdk_call(before,2U,result);
-#endif
         }
         if (result==SEDS_OK) {
-#ifdef SEDS_FIRMWARE_SIM_TEST
-            const uint32_t before=HAL_GetTick();g_pressure_sd_sdk_call_stage=3U;
-#endif
             result=log_telemetry_asynchronous(
                 SEDS_DT_VALVE_PRESSURE_SD_V1,wire,PRESSURE_SD_BYTES,1U);
-#ifdef SEDS_FIRMWARE_SIM_TEST
-            observe_sdk_call(before,3U,result);
-#endif
         }
         if(result!=SEDS_IO || (uint32_t)(HAL_GetTick()-started)>=200U){
-#ifdef SEDS_FIRMWARE_SIM_TEST
-            if(result==SEDS_IO)++g_pressure_sd_retry_deadline_exits;
-            g_pressure_sd_last_publish_status=result;
-            if(result!=SEDS_OK){
-                g_pressure_sd_last_non_ok_publish_status=result;
-                ++g_pressure_sd_non_ok_publications;
-            }
-#endif
             return result;
         }
         ++g_pressure_sd_admission_retries;
@@ -176,14 +115,6 @@ static void run(ULONG unused)
     for(;;){
         capture_t item;
         if(tx_queue_receive(&queue,&item,TX_WAIT_FOREVER)!=TX_SUCCESS)continue;
-#ifdef SEDS_FIRMWARE_SIM_TEST
-        const uint32_t dequeued_ms=HAL_GetTick();
-        if(observed_dequeue_once){
-            const uint32_t gap=dequeued_ms-observed_dequeue_ms;
-            if(gap>g_pressure_sd_max_dequeue_gap_ms)g_pressure_sd_max_dequeue_gap_ms=gap;
-        }
-        observed_dequeue_ms=dequeued_ms;observed_dequeue_once=1U;
-#endif
         pressure_sd_batch_t batch={0};uint8_t wire[PRESSURE_SD_BYTES];
         /* Preserve both clocks without adding capture/wire bytes. Sequence
          * advances the ADC grid; the observed HAL capture time projects UTC.
@@ -195,9 +126,6 @@ static void run(ULONG unused)
             item.first_ms,now,utc);
         for(unsigned i=0;i<4;++i){batch.raw[i]=item.raw[i];batch.psi[i]=pressureTransducerConvertRaw(source,item.raw[i]);}
         const int encoded=pressure_sd_encode(wire,sizeof(wire),&batch);
-#ifdef SEDS_FIRMWARE_SIM_TEST
-        if(encoded<0)++g_pressure_sd_encode_failures;
-#endif
         if(encoded<0){g_pressure_sd_publish_drops+=4U;continue;}
         const uint32_t prepared_ms=HAL_GetTick();
         uint8_t deferred=0U;
