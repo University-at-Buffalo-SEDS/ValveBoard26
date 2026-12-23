@@ -231,6 +231,12 @@ uint8_t thread_comm_heartbeat_abort_allowed(void);
 /* A manual Pilot open sent before or during a loss of the station link is
  * refused (docs/safety-abort-reporting.md). Same times as the Actuator Board. */
 #define THREAD_COMM_LINK_LOST_MS 1500ULL
+/* Planned link outage hold (link_outage_hold.h): requested through network
+ * admission; service and report from the network owner (1 while held;
+ * report code | 0x80, 0 none). */
+uint8_t thread_comm_outage_hold(uint64_t now_ms);
+uint8_t thread_comm_outage_hold_report(void);
+void thread_comm_outage_hold_report_sent(uint8_t report);
 #define THREAD_COMM_LINK_SETTLE_MS 1000ULL
 void thread_comm_link_lost(uint64_t heartbeat_ms);
 void thread_comm_note_link_heartbeat(uint64_t now_ms, uint64_t stamp);

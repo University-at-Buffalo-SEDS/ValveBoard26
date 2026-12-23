@@ -41,6 +41,7 @@ extern int telemetry_router_leave(void);
 #include "board_recovery_transport.h"
 #include "network_stamp.h"
 #include "board_abort_latch.h"
+#include "link_outage_hold.h"
 
 /* Passive debugger evidence: success is API acceptance, not a remote ACK. */
 typedef struct {
@@ -971,8 +972,10 @@ static SedsResult telemetry_poll_timesync_locked(void)
 #endif
 }
 
+static void telemetry_service_link_hold(void);
 SedsResult telemetry_poll_timesync(void)
 {
+  telemetry_service_link_hold();
 #ifdef TELEMETRY_ENABLED
   if (!telemetry_router_enter()) return SEDS_BAD_ARG;
 #endif
@@ -1077,6 +1080,24 @@ static uint64_t telemetry_report_utc_locked(void)
   return seds_router_get_network_time_ms(g_router.r, &network) == SEDS_OK ? network : 0ULL;
 }
 #endif
+
+/* Planned link outage hold (link_outage_hold.h): its limit and its end at rest
+ * are judged here on the network owner's pass; its answer or end goes out once
+ * as UMBILICAL_STATUS [LINK_HOLD_REPORT_ID, code], again only if refused. */
+static void telemetry_service_link_hold(void)
+{
+  (void)thread_comm_outage_hold(telemetry_now_ms());
+#ifdef TELEMETRY_ENABLED
+  const uint8_t report = thread_comm_outage_hold_report();
+  if (!report || !telemetry_router_enter()) return;
+  const uint64_t utc = g_router.r != NULL ? telemetry_report_utc_locked() : 0ULL;
+  const uint8_t payload[2] = {LINK_HOLD_REPORT_ID, (uint8_t)(report & 0x7FU)};
+  const SedsResult result = utc == 0ULL ? SEDS_IO :
+      seds_router_log_typed_ex(g_router.r, SEDS_DT_UMBILICAL_STATUS, payload, 2U,
+                               sizeof(payload[0]), SEDS_EK_UNSIGNED, &utc, true);
+  if (telemetry_router_leave() && result == SEDS_OK) thread_comm_outage_hold_report_sent(report);
+#endif
+}
 
 static SedsResult telemetry_publish_umbilical_snapshot_locked(uint8_t cmd_id, uint8_t on,
     uint8_t *deferred, TelemetryStatusSnapshot snapshot)
