@@ -57,6 +57,14 @@ target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     USER_VECT_TAB_ADDRESS VECT_TAB_OFFSET=0x00008200U)
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -T "${CMAKE_SOURCE_DIR}/STM32G491XX_FLASH.ld")
+# Place input sections by alignment, largest first, so the gaps between
+# 4-byte and 2-byte aligned sections disappear (about 350 B of flash). Only
+# the order of sections changes: every section keeps its alignment and its
+# code, as in FlightComputer26's release link. Application only; the
+# bootloader's layout is unchanged.
+if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--sort-section=alignment)
+endif()
 
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
