@@ -55,7 +55,9 @@ enum {
  * the 12-13 fire per-change sends crowded the reliable window that the tank
  * PT SD record needs. 500 ms caps it at twice the 1 s refresh. The newest
  * debounced state goes out as soon as the gap allows, so the final state is
- * never lost. */
+ * never lost. A Pilot Command (bit 4) change is exempt and goes out at once:
+ * it only changes on a command, so it cannot chatter, and burn analysis times
+ * the fire from it. */
 #define VALVE_SIGNALS_MIN_GAP_MS 500U
 /* The four pin bits. Bit 4 is the firmware's own output latch, which does not
  * bounce: it is reported without the debounce (still rate-limited). */
@@ -92,13 +94,15 @@ static inline uint8_t valve_signals_debounce(valve_signals_t *s, uint8_t raw, ui
     return s->stable;
 }
 
-/* 1 when VALVE_SIGNALS should go out now: the first sample, a debounced
- * change once VALVE_SIGNALS_MIN_GAP_MS has passed since the last accepted
- * publication, or a full period since it. */
+/* 1 when VALVE_SIGNALS should go out now: the first sample, a Pilot Command
+ * change at once, a debounced pin change once VALVE_SIGNALS_MIN_GAP_MS has
+ * passed since the last accepted publication, or a full period since it. */
 static inline uint8_t valve_signals_due(const valve_signals_t *s, uint8_t bits, uint32_t now_ms)
 {
     const uint32_t age = now_ms - s->last_sent_ms;
-    return (uint8_t)(!s->sent || (bits != s->last_bits && age >= VALVE_SIGNALS_MIN_GAP_MS) ||
+    const uint8_t changed = (uint8_t)(bits ^ s->last_bits);
+    return (uint8_t)(!s->sent || (changed & (uint8_t)~VALVE_SIGNALS_PIN_MASK) != 0U ||
+                     (changed != 0U && age >= VALVE_SIGNALS_MIN_GAP_MS) ||
                      age >= VALVE_SIGNALS_PERIOD_MS);
 }
 

@@ -98,14 +98,16 @@ int main(void){
  assert(fabsf(0.015f * (10000.0f / 81500.0f) * APV - 0.75f) < 1e-4f);
  printf("current ok\n");
 
- /* VALVE_SIGNALS rate limit: first sample, a change after the 500 ms gap,
-  * and once a second. */
+ /* VALVE_SIGNALS rate limit: first sample, a pin change after the 500 ms gap,
+  * a Pilot Command (bit 4) change at once, and once a second. */
  valve_signals_t s = {0};
  assert(valve_signals_due(&s, 0x00U, 5U));
  valve_signals_mark_sent(&s, 0x01U, 5U);
  assert(!valve_signals_due(&s, 0x01U, 20U) && !valve_signals_due(&s, 0x01U, 1004U));
- assert(!valve_signals_due(&s, 0x11U, 25U) && !valve_signals_due(&s, 0x11U, 504U));
- assert(valve_signals_due(&s, 0x11U, 505U));
+ assert(!valve_signals_due(&s, 0x03U, 25U) && !valve_signals_due(&s, 0x03U, 504U));
+ assert(valve_signals_due(&s, 0x03U, 505U));
+ /* Pilot Command: due at once, with or without a pin change beside it. */
+ assert(valve_signals_due(&s, 0x11U, 25U) && valve_signals_due(&s, 0x13U, 6U));
  assert(valve_signals_due(&s, 0x01U, 1005U));
  /* A refused publication is not marked: the change is offered again. */
  assert(valve_signals_due(&s, 0x11U, 506U));

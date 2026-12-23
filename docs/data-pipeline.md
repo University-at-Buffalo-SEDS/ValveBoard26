@@ -74,7 +74,7 @@ sequenceDiagram
     ACQ->>NET: BATTERY_VOLTAGE, BATTERY_CURRENT, VALVE_POWER_RAILS (LTC2990)
   end
   loop every 20 ms (and during LTC2990 waits)
-    ACQ->>NET: VALVE_SIGNALS on a debounced change (at most one per 500 ms), else every 1 s
+    ACQ->>NET: VALVE_SIGNALS on a debounced change (at most one per 500 ms; Pilot Command at once), else every 1 s
   end
   loop every 10 ms
     SAFE->>SAFE: heartbeat age, continuity pin
@@ -186,8 +186,9 @@ one level over about five passes. A debounced change is sent at most once per
 `VALVE_SIGNALS_MIN_GAP_MS` (500 ms) after the last accepted publication, and
 always with the newest debounced state, so the final state is never lost;
 otherwise the state is sent every 1 s. The pilot solenoid command (index 4) is
-the firmware's own output latch and is not debounced, only rate-limited. A
-refused publication is offered again on the next pass.
+the firmware's own output latch and is neither debounced nor rate-limited: a
+change in it goes out at once (it only changes on a command, and burn analysis
+times the fire from it). A refused publication is offered again on the next pass.
 
 `VALVE_SIGNALS` is reliable. Before this limit it went out on every raw bit
 change, and in the 12-13 fire a chattering unpulled input during the
