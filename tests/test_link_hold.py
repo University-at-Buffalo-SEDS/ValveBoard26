@@ -61,6 +61,22 @@ int main(int argc, char **argv) {
         assert(thread_comm_overpressure_effect(THREAD_COMM_OVERPRESSURE_OWN_RELIEF, relief_only, 0));
         hold(); assert(answer() == LINK_HOLD_REFUSED_BUSY && !held()); return 0;
     }
+    if (CASE("queued")) { /* A command admitted but not yet taken by the control owner. */
+        assert(thread_comm_admit_network(CMD_DUMP_OPEN, 0U) == TX_SUCCESS);
+        hold(); assert(answer() == LINK_HOLD_REFUSED_BUSY && !held());
+        thread_comm_msg_t m; uint32_t e;
+        assert(thread_comm_receive_owned(&m, &e) == TX_SUCCESS && m == CMD_DUMP_OPEN);
+        hold(); assert(answer() == LINK_HOLD_HELD && held()); return 0;
+    }
+    if (CASE("stale")) { /* Older than the last CANCEL or the reset cutoff: no answer, no hold. */
+        assert(thread_comm_admit_network(CMD_LINK_HOLD_CANCEL, 500U) == TX_SUCCESS && answer() == LINK_HOLD_NONE);
+        assert(thread_comm_admit_network(CMD_LINK_HOLD, 400U) == THREAD_COMM_STALE_TIMESTAMP && answer() == -1 && !held());
+        assert(thread_comm_admit_network(CMD_LINK_HOLD, 500U) == THREAD_COMM_STALE_TIMESTAMP && answer() == -1);
+        assert(thread_comm_publish_command_cutoff(800U) == TX_SUCCESS);
+        assert(thread_comm_admit_network(CMD_LINK_HOLD, 700U) == THREAD_COMM_STALE_TIMESTAMP && answer() == -1);
+        assert(thread_comm_admit_network(CMD_LINK_HOLD, 900U) == TX_SUCCESS && answer() == LINK_HOLD_HELD && held());
+        return 0;
+    }
     now_ms = 200; hold(); /* The limit counts from the heartbeat at 100. */
     assert(answer() == LINK_HOLD_HELD && held() && answer() == -1);
     if (CASE("drop")) { /* The link stays away almost the whole limit: no trip, still held. */
@@ -138,7 +154,10 @@ class LinkHoldTests(unittest.TestCase):
     def test_refused_away_from_rest_with_the_reason(self):
         self.each('not_in_startup_or_idle', states=(2, 6, 7))
         self.each('abort', states=(1,))
-        self.each('vent_closed', 'dump_closed', 'pilot_open', 'launch', 'overpressure')
+        self.each('vent_closed', 'dump_closed', 'pilot_open', 'launch', 'overpressure', 'queued')
+
+    def test_a_late_hold_after_a_cancel_or_before_the_cutoff_is_stale(self):
+        self.each('stale')
 
     def test_accepted_at_rest_and_a_drop_does_not_trip(self):
         self.each('drop', 'heartbeats_keep_it')
@@ -156,6 +175,12 @@ class LinkHoldTests(unittest.TestCase):
         self.each('abort_acts', 'continuity', 'overpressure_abort', states=(1,))
         self.each('abort_acts', 'overpressure_abort', states=(0,))
 
+    def test_the_link_loss_rule_itself_is_unchanged(self):
+        """At rest the rule is not armed anyway; the hold adds no gate to it."""
+        owner = (ROOT / 'Core/Src/thread_comm.c').read_text()
+        rule = owner[owner.index('static uint8_t link_loss_armed_locked(void)'):]
+        self.assertNotIn('outage', rule[:rule.index('\n}\n')])
+
     def test_the_hold_is_never_stored(self):
         owner = (ROOT / 'Core/Src/thread_comm.c').read_text()
         uses = [line for line in owner.splitlines() if 'g_outage_hold_until' in line]
@@ -169,7 +194,7 @@ class LinkHoldTests(unittest.TestCase):
         owner = (ROOT / 'Core/Src/thread_comm.c').read_text()
         admit = owner[owner.index('UINT thread_comm_admit_network(thread_comm_msg_t msg'):]
         admit = admit[:admit.index('\n}\n')]
-        hold = admit.index('outage_hold_request_locked(msg)')
+        hold = admit.index('outage_hold_request_locked(msg, timestamp_ms)')
         self.assertLess(hold, admit.index('g_thread_comm_abort'))
         self.assertLess(hold, admit.index('thread_comm_send_owned_nowait'))
         telemetry = (ROOT / 'Core/Src/telemetry.c').read_text()

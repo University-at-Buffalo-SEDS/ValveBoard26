@@ -2,7 +2,14 @@
 
 Before the station takes the fill link down on purpose (today a Pico-Fi
 Install, which restarts the bridge for an estimated 20 to 60 s), it asks this
-board to hold its link-loss abort. Code: `Core/Inc/link_outage_hold.h`, the
+board to confirm that it is at rest and to hold its link-loss abort.
+
+What the hold really is: with today's rules a board at rest in Startup or Idle
+does not trip on a link loss in the first place (`safety-abort-reporting.md`),
+and the hold is only accepted at rest. So the hold changes no output and no
+abort rule. It is the board's own "I am at rest" confirmation, which the
+station requires from every connected board before it restarts the bridge, plus
+a defined end and its reports. Code: `Core/Inc/link_outage_hold.h`, the
 state owner in `Core/Src/thread_comm.c`, tests in `tests/test_link_hold.py`.
 
 ## Request and answer
@@ -13,8 +20,11 @@ state owner in `Core/Src/thread_comm.c`, tests in `tests/test_link_hold.py`.
 | 19 `CMD_LINK_HOLD_CANCEL` | End the hold now |
 
 After the handler's usual stale-command check, network admission
-(`thread_comm_admit_network`) answers it under the state owner; it never enters
-the command queue and moves nothing. Every request is
+(`thread_comm_admit_network`) answers it under the state owner, also in Abort
+(refusal 17); it never enters the command queue and moves nothing. A HOLD
+passes the same command stamp check as every other command and must be newer
+than the last CANCEL: a stale one (a late retransmission) is refused without an
+answer and holds nothing. CANCEL is always taken. Every request is
 answered once with `UMBILICAL_STATUS` `[18, code]`, and every end of a hold is
 reported the same way:
 
@@ -28,7 +38,7 @@ reported the same way:
 | 16 | Refused: not in Startup or Idle |
 | 17 | Refused: Abort latched |
 | 18 | Refused: Pilot open, or Vent or Dump closed |
-| 19 | Refused: Launch (also the latch it leaves), a Launch waiting for its age, the overpressure relief or main-valve window, or a recovery |
+| 19 | Refused: Launch (also the latch it leaves), a Launch waiting for its age, the overpressure relief or main-valve window, a recovery, or a command admitted but not yet taken by the control thread |
 
 A repeated request while held answers 1 and keeps the first 20 minute limit.
 
@@ -38,21 +48,21 @@ The board accepts only when its own state says it is at rest: flight state Start
 overpressure relief or main-valve window, no recovery, and the commanded
 outputs in the Abort position (Pilot closed, Vent and Dump open, the boot
 position).
-The station's view is not trusted. The link-loss rule asks the same
-conditions every time it runs, so the hold covers it only while the board is
-still at rest. The telemetry thread checks them on every pass and ends a hold
+The station's view is not trusted. A command already in the control queue
+makes the request busy (19). The telemetry thread checks the at-rest
+conditions on every pass and ends a hold
 whose board left rest (code 4); it also publishes the answer and every end,
 once each (again only if the router refused it).
 
 ## While held
 
-The 10 s link-loss abort does not run (its time restarts, as it does at
-Startup and Idle with nothing away from rest). The opening-command hold after a
-loss (Pilot open refused until the link has settled) works as before.
-
-Never held: a received ABORT acts at once, the continuity-loss abort, the overpressure relief, main-valve
-window and abort, the post-Launch vent countdown and the thermal
-power-down work as before; the hold only changes the link-loss rule above.
+Nothing changes: the 10 s link-loss abort is not armed at Startup and Idle
+with Pilot closed and Vent and Dump open, which is exactly what the hold
+requires; the link-loss code has no hold gate. Leaving rest ends the hold and
+the normal rule applies at once. The opening-command hold after a loss (Pilot
+open refused until the link has settled) works as before. A received ABORT,
+the continuity-loss abort, overpressure relief, main-valve window and abort,
+the post-Launch vent countdown and the thermal power-down are never held.
 
 ## End
 
@@ -66,8 +76,13 @@ power-down work as before; the hold only changes the link-loss rule above.
   clears it too) and is never stored.
 - `CMD_LINK_HOLD_CANCEL` (code 0).
 
-With today's rules a board at rest in Startup or Idle does not trip on a link
-loss in the first place (see `safety-abort-reporting.md`), so at rest the hold
-changes no output. What it adds is the board's own at-rest check before the
-station restarts the bridge (the station refuses the Install unless every
-connected board holds) and a defined end.
+A station link gap of 1.5 s or more between the answer and the station's
+Install ends the hold (code 2), and the station then refuses the Install: a
+flaky link fails safe.
+
+Time base: the board's millisecond clock comes from the 32-bit ThreadX tick
+and wraps after 2^32 ticks (49.7 days of uptime at 1 kHz). A hold across that
+wrap no longer ends by time or by the link-back check (both compare with
+pre-wrap times); it still ends when the board leaves rest, on cancel or on any
+reset. Since a held board is at rest, where the link-loss rule does not trip,
+this changes no output. The link-loss rule itself shares that time base.

@@ -2,8 +2,10 @@
 #define LINK_OUTAGE_HOLD_H
 /* Planned link outage hold (docs/link-outage-hold.md). Before the station
  * takes the fill link down on purpose (a Pico-Fi Install), it asks this board
- * to hold its link-loss abort. The board accepts only at rest, judged by its
- * own state, and answers with UMBILICAL_STATUS [LINK_HOLD_REPORT_ID, code].
+ * to confirm it is at rest and hold its link-loss abort. The board accepts only
+ * at rest, judged by its own state, where that abort does not trip anyway: the
+ * hold changes no rule or output; it is the board's at-rest confirmation, a
+ * defined end and its reports. Answer: UMBILICAL_STATUS [LINK_HOLD_REPORT_ID, code].
  * RAM only: a reset or power cycle always ends it. It ends when the station
  * link returns, after LINK_HOLD_LIMIT_MS, when the board leaves rest, or on
  * CMD_LINK_HOLD_CANCEL. ABORT, overpressure, thermal protection and the Valve

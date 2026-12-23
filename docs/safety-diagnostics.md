@@ -27,8 +27,8 @@ Both boards supervise loss of an established GroundStation link before Launch.
 Actuator turns its igniter, nitrogen and nitrous drives off after 1.5 s without
 an Abort and latches its Abort at 10 s; Valve aborts at 10 s. At Startup and Idle a board that has nothing to close does not
 latch. The rules are in `safety-abort-reporting.md` of each board. Before a
-planned outage the station can ask a board at rest to hold the link-loss abort
-(`link-outage-hold.md`); ABORT and the other protections are never held. Actuator keeps
+planned outage the station asks every board to confirm it is at rest, where the
+link-loss abort does not trip anyway (`link-outage-hold.md`); no rule changes. Actuator keeps
 its 5 s initial-heartbeat timeout above Idle. Valve sends a reason-specific abort
 message on its existing transport;
 the RAM snapshot remains available if that message cannot reach GroundStation.

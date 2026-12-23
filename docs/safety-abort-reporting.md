@@ -21,9 +21,9 @@ within 10 s aborts nothing.
 - Never once the Actuator Board has confirmed a Launch (below), also when the 10 s
   were already running; the post-Launch auto-vent has its own rule. The flight state
   Launch alone switches no automatic Abort off.
-- Not during a planned outage hold (`link-outage-hold.md`): accepted only at
-  rest, at most 20 minutes, ends when the link returns. Continuity loss is never
-  held.
+- A planned outage hold (`link-outage-hold.md`) is accepted only at rest,
+  where this rule does not apply anyway: it is the board's at-rest confirmation
+  before the station restarts the link, and changes none of the rules above.
 
 A manual Pilot open sent before or during a loss of the link (no heartbeat for
 1.5 s) is refused when it arrives late, so Pilot does not open by itself when the

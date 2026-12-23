@@ -228,12 +228,11 @@ void thread_comm_service_safety_publication(void)
  * recovery_read_outputs: 1 Pilot, 2 Vent open, 4 Dump open. The overpressure main
  * valve window ends in its own Abort and is not cut short. Called under the state
  * owner. */
-static uint8_t outage_held_locked(void);
 static uint8_t link_loss_armed_locked(void)
 {
     uint32_t mask = 0U;
     if (g_safety_report_closing || board_launch_latch_is_set() || g_thread_comm_abort ||
-        g_overpressure_pilot_epoch == g_thread_comm_recovery_epoch || outage_held_locked()) return 0U;
+        g_overpressure_pilot_epoch == g_thread_comm_recovery_epoch) return 0U;
     return (g_thread_comm_flight_state > VALVE_FLIGHT_STATE_IDLE && g_thread_comm_groundstation_heartbeat_ms != 0ULL) ||
         g_recovery_read_outputs == 0 ||
         (g_recovery_read_outputs(&mask) & BOARD_RECOVERY_OUTPUTS_VALID) == 0U || mask != 6U;
@@ -272,6 +271,9 @@ static _Atomic uint8_t g_overpressure_ack_requested;
 static _Atomic uint8_t g_current_zero_requested;
 /* Planned link outage hold (link_outage_hold.h), RAM only. Board ms it ends, 0 none. */
 static uint64_t g_outage_hold_until;
+/* Network stamp of the newest CANCEL: an older HOLD (a late retransmission) is stale. */
+static uint64_t g_outage_cancel_stamp;
+static uint8_t network_timestamp_allowed_locked(uint64_t timestamp_ms);
 static _Atomic uint8_t g_outage_hold_report; /* Code | 0x80 while it is to be sent, else 0. */
 /* At rest by this board's own state: Startup/Idle, no Abort, no Launch,
  * overpressure window or recovery, Pilot closed with Vent and Dump open. */
@@ -288,29 +290,36 @@ static uint8_t outage_hold_refusal_locked(void)
         return LINK_HOLD_REFUSED_OUTPUTS;
     return LINK_HOLD_NONE;
 }
-static uint8_t outage_held_locked(void)
-{
-    return g_outage_hold_until != 0ULL && outage_hold_refusal_locked() == LINK_HOLD_NONE;
-}
 static void outage_hold_end_locked(uint8_t code)
 {
     g_outage_hold_until = 0ULL;
     g_outage_hold_report = (uint8_t)(code | 0x80U);
 }
-/* CMD_LINK_HOLD or CMD_LINK_HOLD_CANCEL from network admission, also in Abort.
- * The limit counts from the last heartbeat (at most the request time); a repeat
+/* CMD_LINK_HOLD or CMD_LINK_HOLD_CANCEL from network admission, answered also
+ * in Abort. A HOLD passes the same stamp check as every command and must be
+ * newer than the last CANCEL; a stale one is refused without an answer. A
+ * command still in the control queue (admitted, not yet taken) is busy. The
+ * limit counts from the last heartbeat (at most the request time); a repeat
  * keeps the first limit. */
-static void outage_hold_request_locked(thread_comm_msg_t msg)
+static UINT outage_hold_request_locked(thread_comm_msg_t msg, uint64_t stamp)
 {
-    uint8_t refusal = msg == CMD_LINK_HOLD ? outage_hold_refusal_locked() : LINK_HOLD_NONE;
-    if (!refusal && msg == CMD_LINK_HOLD && g_thread_comm_groundstation_heartbeat_ms == 0ULL)
-        refusal = LINK_HOLD_REFUSED_BUSY;
-    if (msg != CMD_LINK_HOLD || refusal) outage_hold_end_locked(refusal);
+    if (msg != CMD_LINK_HOLD) {
+        if (stamp > g_outage_cancel_stamp) g_outage_cancel_stamp = stamp;
+        outage_hold_end_locked(LINK_HOLD_NONE);
+        return TX_SUCCESS;
+    }
+    if (!network_timestamp_allowed_locked(stamp) ||
+        (g_outage_cancel_stamp != 0ULL && stamp <= g_outage_cancel_stamp)) return THREAD_COMM_STALE_TIMESTAMP;
+    uint8_t refusal = outage_hold_refusal_locked();
+    if (!refusal && (g_thread_comm_groundstation_heartbeat_ms == 0ULL ||
+                     g_thread_comm_head != g_thread_comm_tail)) refusal = LINK_HOLD_REFUSED_BUSY;
+    if (refusal) outage_hold_end_locked(refusal);
     else {
         if (g_outage_hold_until == 0ULL)
             g_outage_hold_until = g_thread_comm_groundstation_heartbeat_ms + LINK_HOLD_LIMIT_MS;
         g_outage_hold_report = LINK_HOLD_HELD | 0x80U;
     }
+    return TX_SUCCESS;
 }
 /* Network owner, every poll: ends the hold at its limit or once the board left rest. */
 uint8_t thread_comm_outage_hold(uint64_t now_ms)
@@ -521,7 +530,7 @@ UINT thread_comm_init(TX_BYTE_POOL *byte_pool)
     g_overpressure_relief_owned = 0U;
     g_overpressure_pilot_epoch = 0U;
     g_link_hold = 1U; /* Until the station has been heard. */
-    g_outage_hold_until = 0ULL; g_outage_hold_report = 0U; /* Never kept over a reset. */
+    g_outage_hold_until = g_outage_cancel_stamp = 0ULL; g_outage_hold_report = 0U; /* Never kept over a reset. */
     g_link_cutoff = g_link_back_ms = g_link_last_ms = g_pilot_refused_stamp = g_launch_refused_stamp = 0ULL;
     g_link_refusals = 0U;
     /* Queue initialization never reconstructs a physical operation from backup. */
@@ -680,8 +689,7 @@ UINT thread_comm_admit_network(thread_comm_msg_t msg, uint64_t timestamp_ms)
     UINT result;
     if (g_command_admission_fault) result = THREAD_COMM_COMMIT_UNCERTAIN;
     else if (msg == CMD_LINK_HOLD || msg == CMD_LINK_HOLD_CANCEL) {
-        outage_hold_request_locked(msg); /* Answered, never queued; moves nothing. */
-        result = TX_SUCCESS;
+        result = outage_hold_request_locked(msg, timestamp_ms); /* Never queued; moves nothing. */
     }
     else if (g_thread_comm_abort || g_recovery_pending || !network_timestamp_allowed_locked(timestamp_ms) ||
              pilot_open_refused_locked(msg, timestamp_ms))
