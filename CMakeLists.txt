@@ -232,6 +232,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Core/Src/board_
 # report read once at start-up, information only.
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Core/Src/board_boot_info.c)
 
+# Warning texts without newlib's snprintf (about 1.7 KB of flash).
+target_sources(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_SOURCE_DIR}/Core/Src/board_text.c)
+
 # Board-owned explicit manual recovery: strict singleton target, primary-source
 # validation and verified persistent stale-command floor; SDK remains generic.
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE

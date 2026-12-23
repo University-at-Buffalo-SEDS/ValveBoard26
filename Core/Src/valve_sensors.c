@@ -1,14 +1,13 @@
 #include "valve_sensors.h"
 #include "valve_sensors_report.h"
 
+#include "board_text.h"
 #include "ltc2990.h"
 #include "main.h"
 #include "persistent_store.h"
 #include "telemetry.h"
 #include "thread_comm.h"
 #include "tx_api.h"
-
-#include <stdio.h>
 
 /* LaunchCore persistent store key of the U6 no-load zero ("VCZ0"). Not one
  * of the recovery-critical keys: a missing record only means no zero. */
@@ -69,17 +68,26 @@ static void report_zero_result(valve_zero_result_t result, const valve_current_z
         [VALVE_ZERO_REFUSED_OUT_OF_RANGE] = "offset beyond 50 mV",
     };
     char text[112];
+    board_text_t out;
+    board_text_begin(&out, text, sizeof(text));
+    board_text_put(&out, "Valve Board current zero ");
     if (result == VALVE_ZERO_CAPTURED) {
-        /* uV and cV keep float printf out of the image. */
+        /* uV and cV keep float formatting out of the image:
+         * "captured: %ld uV at VBATT %ld.%02ld V" */
         const long micro = (long)valve_centi(zero->zero_v * 10000.0f);
         const long vbatt = (long)valve_centi(zero->vbatt_v);
-        (void)snprintf(text, sizeof(text),
-                       "Valve Board current zero captured: %ld uV at VBATT %ld.%02ld V",
-                       micro, vbatt / 100L, (vbatt < 0 ? -vbatt : vbatt) % 100L);
+        board_text_put(&out, "captured: ");
+        board_text_put_signed(&out, micro);
+        board_text_put(&out, " uV at VBATT ");
+        board_text_put_signed(&out, vbatt / 100L);
+        board_text_put(&out, ".");
+        board_text_put_unsigned(&out, (unsigned long)((vbatt < 0 ? -vbatt : vbatt) % 100L), 2u);
+        board_text_put(&out, " V");
     } else if (result == VALVE_ZERO_PENDING) {
-        (void)snprintf(text, sizeof(text), "Valve Board current zero not stored: storage error");
+        board_text_put(&out, "not stored: storage error");
     } else {
-        (void)snprintf(text, sizeof(text), "Valve Board current zero refused: %s", reasons[result]);
+        board_text_put(&out, "refused: ");
+        board_text_put(&out, reasons[result]);
     }
     report_text(text);
 }

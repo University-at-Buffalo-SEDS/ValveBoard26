@@ -1,7 +1,7 @@
 #include "board_boot_info.h"
 #include "launchcore/boot_info.h"
 #include "launchcore/thermal.h"
-#include <stdio.h>
+#include "board_text.h"
 #include <string.h>
 
 /* Bootloader boot-info (LaunchCore docs/boot_info.md): the bootloader writes
@@ -53,19 +53,19 @@ uint8_t board_boot_info_warning_due(const board_boot_info_t *info)
 /* "96.4 C" or "unreadable", without floating-point formatting. */
 static void format_dc(char *text, size_t size, int16_t dc)
 {
+    board_text_t out;
+    board_text_begin(&out, text, size);
     if (dc == INT16_MIN) {
-        (void)snprintf(text, size, "unreadable");
+        board_text_put(&out, "unreadable");
         return;
     }
     const int value = dc;
     const int magnitude = value < 0 ? -value : value;
-    (void)snprintf(text, size, "%s%d.%d C", value < 0 ? "-" : "", magnitude / 10, magnitude % 10);
-}
-
-static size_t clamp(int written, size_t size)
-{
-    if (written < 0) return 0u;
-    return (size_t)written < size ? (size_t)written : size - 1u;
+    board_text_put(&out, value < 0 ? "-" : "");
+    board_text_put_unsigned(&out, (unsigned)(magnitude / 10), 0u);
+    board_text_put(&out, ".");
+    board_text_put_unsigned(&out, (unsigned)(magnitude % 10), 0u);
+    board_text_put(&out, " C");
 }
 
 size_t board_boot_info_format_warning(const board_boot_info_t *info, const char *board,
@@ -79,7 +79,19 @@ size_t board_boot_info_format_warning(const board_boot_info_t *info, const char 
     format_dc(max, sizeof max, info->max_dc);
     const char *what = (info->thermal_flags & LAUNCHCORE_THERMAL_FLAG_AFTER_SHUTDOWN) != 0u ?
         "restarted after a thermal power-down" : "was hot in its bootloader";
-    return clamp(snprintf(text, size, "%s %s: bootloader saw %s, hottest %s, slow-down step %u of %u",
-                          board != NULL ? board : "Board", what, temp, max,
-                          (unsigned)info->thermal_step, (unsigned)info->thermal_steps), size);
+    /* "%s %s: bootloader saw %s, hottest %s, slow-down step %u of %u" */
+    board_text_t out;
+    board_text_begin(&out, text, size);
+    board_text_put(&out, board != NULL ? board : "Board");
+    board_text_put(&out, " ");
+    board_text_put(&out, what);
+    board_text_put(&out, ": bootloader saw ");
+    board_text_put(&out, temp);
+    board_text_put(&out, ", hottest ");
+    board_text_put(&out, max);
+    board_text_put(&out, ", slow-down step ");
+    board_text_put_unsigned(&out, (unsigned)info->thermal_step, 0u);
+    board_text_put(&out, " of ");
+    board_text_put_unsigned(&out, (unsigned)info->thermal_steps, 0u);
+    return out.at;
 }

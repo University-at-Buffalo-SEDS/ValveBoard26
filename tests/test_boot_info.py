@@ -142,7 +142,7 @@ class BootInfoApplicationTests(unittest.TestCase):
         source = (ROOT / "Core/Src/board_boot_info.c").read_text()
         includes = re.findall(r'#include\s+[<"]([^>"]+)[>"]', source)
         self.assertEqual(includes, ["board_boot_info.h", "launchcore/boot_info.h",
-                                    "launchcore/thermal.h", "stdio.h", "string.h"])
+                                    "launchcore/thermal.h", "board_text.h", "string.h"])
         self.assertNotRegex(source, r"HAL_|tx_|GPIO|TIM|IWDG")
         uses = [path.name for path in (ROOT / "Core/Src").glob("*.c")
                 if "board_boot_info" in path.read_text()]
@@ -285,6 +285,7 @@ class BootInfoReaderTests(unittest.TestCase):
                             "-I", str(launchcore / "bootloader/include"),
                             "-I", str(launchcore / "update_lib/include"),
                             str(work / "harness.c"), str(ROOT / "Core/Src/board_boot_info.c"),
+                            str(ROOT / "Core/Src/board_text.c"),
                             str(launchcore / "update_lib/src/boot_info_read.c"),
                             str(launchcore / "bootloader/src/crc32.c"),
                             "-o", str(exe)], check=True)
