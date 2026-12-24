@@ -280,8 +280,8 @@ static _Atomic uint8_t g_outage_hold_report; /* Code | 0x80 while it is to be se
 static uint8_t outage_hold_refusal_locked(void)
 {
     uint32_t mask = 0U;
+    if (g_thread_comm_abort) return LINK_HOLD_REFUSED_ABORT; /* Also once the state says Aborted. */
     if (g_thread_comm_flight_state > VALVE_FLIGHT_STATE_IDLE) return LINK_HOLD_REFUSED_STATE;
-    if (g_thread_comm_abort) return LINK_HOLD_REFUSED_ABORT;
     if (g_safety_report_closing || board_launch_latch_is_set() || g_recovery_pending ||
         g_accepted_launch.phase != LAUNCH_NONE || g_launch_waiting || g_overpressure_relief_owned ||
         g_overpressure_pilot_epoch == g_thread_comm_recovery_epoch) return LINK_HOLD_REFUSED_BUSY;

@@ -36,7 +36,7 @@ reported the same way:
 | 3 | Ended: the 20 minute limit passed |
 | 4 | Ended: the board left rest (state, outputs, Abort, Launch...) |
 | 16 | Refused: not in Startup or Idle |
-| 17 | Refused: Abort latched |
+| 17 | Refused: Abort latched (checked before the state, so also in the Aborted state) |
 | 18 | Refused: Pilot open, or Vent or Dump closed |
 | 19 | Refused: Launch (also the latch it leaves), a Launch waiting for its age, the overpressure relief or main-valve window, a recovery, or a command admitted but not yet taken by the control thread |
 

@@ -47,7 +47,10 @@ int main(int argc, char **argv) {
     if (CASE("not_in_startup_or_idle")) { hold(); assert(answer() == LINK_HOLD_REFUSED_STATE && !held()); return 0; }
     if (CASE("abort")) {
         assert(thread_comm_request_manual_abort() == 0); hold();
-        assert(answer() == LINK_HOLD_REFUSED_ABORT && !held()); return 0;
+        assert(answer() == LINK_HOLD_REFUSED_ABORT && !held());
+        /* Still 17 once the flight state says Aborted. */
+        assert(thread_comm_set_flight_state(VALVE_FLIGHT_STATE_ABORTED) == 0);
+        hold(); assert(answer() == LINK_HOLD_REFUSED_ABORT && !held()); return 0;
     }
     if (CASE("vent_closed") || CASE("dump_closed") || CASE("pilot_open")) { /* Filling, full, or a test. */
         if (CASE("vent_closed")) no_servo_close(); else if (CASE("dump_closed")) dump_servo_close(); else pilot_port.ODR = 1;
