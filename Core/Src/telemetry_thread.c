@@ -48,6 +48,10 @@ static uint32_t stack_remaining(const TX_THREAD *thread)
     return (uint32_t)(high_water - start);
 }
 
+/* The automatic ABORT text below is at most its longest exact reason. */
+_Static_assert(sizeof("SEDS_AUTO_ABORT_V1:") + sizeof("initial heartbeat missing") - 2U <= TELEMETRY_ABORT_TEXT_MAX,
+               "every automatic ABORT text fits the station's ABORT cap");
+
 /* Network-thread reporting keeps allocation and transport out of safety checks.
  * Retry only the current owner cause once per second; received Abort never echoes.
  * A lease spans SDK retain with no state lock and is drained before recovery. */

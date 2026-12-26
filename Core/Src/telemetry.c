@@ -1288,6 +1288,7 @@ SedsResult telemetry_send_actuator_command_at(uint8_t cmd_id, uint64_t timestamp
 SedsResult telemetry_broadcast_abort(const char *reason)
 {
   static const char default_reason[] = "Valve board abort";
+  char capped[TELEMETRY_ABORT_TEXT_MAX + 1U];
 
   if (g_abort_broadcast_sent != 0U)
   {
@@ -1295,8 +1296,18 @@ SedsResult telemetry_broadcast_abort(const char *reason)
   }
 
   g_abort_broadcast_sent = 1U;
-  return log_telemetry_string_asynchronous(SEDS_DT_ABORT,
-                                           (reason != NULL) ? reason : default_reason);
+  /* At most TELEMETRY_ABORT_TEXT_MAX bytes, cut before a UTF-8
+   * continuation byte so the text stays whole characters. */
+  const char *text = (reason != NULL) ? reason : default_reason;
+  size_t used = 0U;
+  while (used < TELEMETRY_ABORT_TEXT_MAX && text[used] != '\0') ++used;
+  if (text[used] != '\0')
+  {
+    while (used > 0U && ((unsigned char)text[used] & 0xC0U) == 0x80U) --used;
+  }
+  memcpy(capped, text, used);
+  capped[used] = '\0';
+  return log_telemetry_string_asynchronous(SEDS_DT_ABORT, capped);
 }
 
 static SedsResult telemetry_publish_flight_state_at_locked(uint8_t flight_state, uint64_t timestamp_ms)
