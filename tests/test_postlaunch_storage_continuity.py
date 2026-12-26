@@ -258,6 +258,61 @@ int main(int argc,char**argv){
   compile_case(code,'storage')
   compile_case(code,'stale')
 
+ def test_retired_trusted_manual_stop_sends_no_abort_echo(self):
+  # The reset-in-flight CMD_ABORT path: a press stamped before a completed
+  # recovery floor is retired. It is acknowledged (SEDS_OK, not resent) but
+  # must not send the ABORT echo, which other boards would take as a fresh
+  # abort and which would spend the one-shot echo. An accepted press still
+  # sends it once.
+  telemetry=(ROOT/'Core/Src/telemetry.c').read_text()
+  pre=re.sub(r'#ifdef VB\n.*?#endif','',prefix(),flags=re.S)
+  stub='uint8_t board_recovery_manual_time_retired(uint64_t source){(void)source;return 0;}'
+  assert stub in pre
+  pre=pre.replace(stub,'static uint64_t completed_floor;uint8_t board_recovery_manual_time_retired(uint64_t source){return source&&source<completed_floor;}')
+  code=pre+r'''
+typedef int SedsResult;
+#define SEDS_OK 0
+#define SEDS_ERR -1
+#define SEDS_BAD_ARG -2
+#define SEDS_IO -3
+#define SEDS_HANDLER_ERROR -4
+typedef struct{uint32_t ty;const char*sender;size_t sender_len;uint64_t timestamp;const uint8_t*payload;size_t payload_len;uint16_t time_epoch;}SedsPacketView;
+#include "network_stamp.h"
+static struct{void*r;}g_router;
+static unsigned sync_calls,broadcasts,physical_off;
+static bool stale;
+static unsigned g_sim_valve_commands_received,g_sim_valve_open_seen,g_sim_groundstation_confirmation_received;
+static int board_recovery_sync_command_cutoff(void){sync_calls++;return storage_ready?SEDS_OK:SEDS_IO;}
+static bool board_recovery_command_is_stale(const SedsPacketView*p){(void)p;return stale;}
+static bool board_recovery_manual_stop_source_allowed(void*r,const SedsPacketView*p){(void)r;(void)p;return true;}
+static int telemetry_broadcast_abort(const char*reason){assert(reason);broadcasts++;return 0;}
+static int32_t seds_pkt_get_u8(const SedsPacketView*p,uint8_t*out,size_t count){assert(count==1U);*out=p->payload[0];return 1;}
+static void physical_stop(void){physical_off++;}
+'''+function(telemetry,'Valve_Command_handler')+r'''
+int main(int argc,char**argv){
+ assert(argc==2);board_abort_latch_init();board_launch_latch_set();board_abort_latch_init();
+ TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
+ assert(thread_comm_bind_manual_stop_apply(physical_stop)==TX_SUCCESS);
+ const uint8_t stop=CMD_ABORT;
+ SedsPacketView packet={.sender="GS",.sender_len=2,.timestamp=11000,.payload=&stop,.payload_len=1};
+ completed_floor=20000; /* a recovery completed after this press was stamped */
+ if(!strcmp(argv[1],"retired")){
+  assert(Valve_Command_handler(&packet,0)==SEDS_OK);
+  assert(!physical_off&&!thread_comm_get_abort()&&!sync_calls);
+  assert(broadcasts==0);
+  assert(Valve_Command_handler(&packet,0)==SEDS_OK&&broadcasts==0); /* a resend: still nothing */
+  return 0;
+ }
+ assert(!strcmp(argv[1],"accepted"));
+ packet.timestamp=21000;
+ assert(Valve_Command_handler(&packet,0)==SEDS_OK);
+ assert(physical_off==1&&thread_comm_get_abort()&&!sync_calls&&broadcasts==1);
+ return 0;
+}
+'''
+  compile_case(code,'retired')
+  compile_case(code,'accepted')
+
  def test_checked_local_serial_exhaustion_refuses_without_marker_or_owner(self):
   pre=re.sub(r'#ifdef VB\n.*?#endif','',prefix(),flags=re.S)
   code=pre+'\n#include "'+str((ROOT/'Core/Src/thread_comm.c').resolve())+'"\n'+r"""

@@ -135,7 +135,7 @@ int main(int argc,char**argv){
   pre.expected_abort_epoch=live_epoch();send_req(r,&pre,K(0,T0+2));assert(response[1]==BOARD_RECOVERY_RESULT_STALE&&!thread_comm_get_abort());
   send_req(r,&pre,K(0,T0+5000));assert(response[1]==BOARD_RECOVERY_RESULT_STALE&&!thread_comm_get_abort());
   /* A manual Abort stamped on the old clock below the new floor is retired. */
-  assert(thread_comm_request_manual_abort_original_utc(K(0,T0+5000))==TX_SUCCESS&&!thread_comm_get_abort());
+  assert(thread_comm_request_manual_abort_original_utc(K(0,T0+5000))==THREAD_COMM_STALE_TIMESTAMP&&!thread_comm_get_abort());
   prove_command(K(1,now+3));
   save_image();puts("backward 4 h step: fresh requests and a Reset accepted, late copies and replays refused PASS");return 0;
  }

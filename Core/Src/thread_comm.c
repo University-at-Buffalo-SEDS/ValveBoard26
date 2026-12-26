@@ -844,12 +844,14 @@ UINT thread_comm_request_manual_abort_original_utc(uint64_t source)
     if (g_thread_comm_initialized == 0U) return TX_MUTEX_ERROR;
     UINT status = tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER);
     if (status != TX_SUCCESS) return status;
-    if (!board_recovery_manual_time_retired(source)) {
+    const uint8_t retired = board_recovery_manual_time_retired(source);
+    if (!retired) {
         /* Existing epoch/latch retirement precedes every physical effect. */
         thread_comm_latch_abort_locked(1U, LX_ABORT_OPERATOR);
         if (g_manual_stop_apply) g_manual_stop_apply();
     }
-    return tx_mutex_put(&g_thread_comm_state_mutex);
+    status = tx_mutex_put(&g_thread_comm_state_mutex);
+    return status == TX_SUCCESS && retired ? THREAD_COMM_STALE_TIMESTAMP : status;
 }
 
 /* Trusted sender classification occurs before this RAM-only state owner.

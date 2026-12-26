@@ -298,9 +298,11 @@ SedsResult Valve_Command_handler(const SedsPacketView *pkt, void *user)
     /* No accepted Launch in RAM (for example after a reset in flight): act
      * at once like the marked ABORT message, without storage or freshness
      * admission. Only a press stamped before a completed recovery is
-     * retired (board_recovery_manual_time_retired). */
-    (void)thread_comm_request_manual_abort_original_utc(network_stamp_of(pkt));
-    (void)telemetry_broadcast_abort("Valve board abort command");
+     * retired (board_recovery_manual_time_retired): acknowledged so it is
+     * not resent, but no ABORT echo, which the other boards would take as a
+     * fresh abort (and which would spend the one-shot echo). */
+    if(thread_comm_request_manual_abort_original_utc(network_stamp_of(pkt))!=THREAD_COMM_STALE_TIMESTAMP)
+      (void)telemetry_broadcast_abort("Valve board abort command");
     return SEDS_OK;
   }
   /* An exact already committed original needs no new storage read/admission.

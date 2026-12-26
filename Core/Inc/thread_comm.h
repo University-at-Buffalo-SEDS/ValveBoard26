@@ -154,6 +154,8 @@ UINT thread_comm_receive(thread_comm_msg_t *msg, ULONG wait_option);
 UINT thread_comm_set_abort(uint8_t abort_requested);
 /* One newly delivered operator Stop; advances recovery epoch even if latched. */
 UINT thread_comm_request_manual_abort(void);
+/* THREAD_COMM_STALE_TIMESTAMP: the press was stamped before a completed
+ * recovery and was retired (nothing latched or applied); tell nobody. */
 UINT thread_comm_request_manual_abort_original_utc(uint64_t source);
 /* Task-context bounded GPIO/RAM only callbacks. No SDK/storage/delay/reentry. */
 UINT thread_comm_bind_manual_stop_apply(void (*apply)(void));
