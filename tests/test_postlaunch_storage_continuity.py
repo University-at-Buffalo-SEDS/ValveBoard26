@@ -215,6 +215,49 @@ int main(int argc,char**argv){
   compile_case(code,'trusted-stop-ram-floor')
   compile_case(code,'prepare-race')
 
+ def test_trusted_manual_stop_after_reset_in_flight_acts_without_storage(self):
+  # A reset in flight keeps the launch latch but no accepted Launch in RAM, so
+  # the fast path above does not apply. A trusted manual CMD_ABORT must still
+  # act at once (like the marked ABORT message), not wait on storage or the
+  # freshness window.
+  telemetry=(ROOT/'Core/Src/telemetry.c').read_text()
+  code=re.sub(r'#ifdef VB\n.*?#endif','',prefix(),flags=re.S)+r'''
+typedef int SedsResult;
+#define SEDS_OK 0
+#define SEDS_ERR -1
+#define SEDS_BAD_ARG -2
+#define SEDS_IO -3
+#define SEDS_HANDLER_ERROR -4
+typedef struct{uint32_t ty;const char*sender;size_t sender_len;uint64_t timestamp;const uint8_t*payload;size_t payload_len;uint16_t time_epoch;}SedsPacketView;
+#include "network_stamp.h"
+static struct{void*r;}g_router;
+static unsigned sync_calls,broadcasts,physical_off;
+static bool trusted=true,stale;
+static unsigned g_sim_valve_commands_received,g_sim_valve_open_seen,g_sim_groundstation_confirmation_received;
+static int board_recovery_sync_command_cutoff(void){sync_calls++;return storage_ready?SEDS_OK:SEDS_IO;}
+static bool board_recovery_command_is_stale(const SedsPacketView*p){(void)p;return stale;}
+static bool board_recovery_manual_stop_source_allowed(void*r,const SedsPacketView*p){(void)r;(void)p;return trusted;}
+static int telemetry_broadcast_abort(const char*reason){assert(reason);broadcasts++;return 0;}
+static int32_t seds_pkt_get_u8(const SedsPacketView*p,uint8_t*out,size_t count){assert(count==1U);*out=p->payload[0];return 1;}
+static void physical_stop(void){physical_off++;}
+'''+function(telemetry,'Valve_Command_handler')+r'''
+int main(int argc,char**argv){
+ assert(argc==2);board_abort_latch_init();board_launch_latch_set();board_abort_latch_init();
+ TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
+ assert(thread_comm_bind_manual_stop_apply(physical_stop)==TX_SUCCESS);
+ assert(board_launch_latch_is_set()&&!thread_comm_launch_continuity());
+ const uint8_t stop=CMD_ABORT;
+ SedsPacketView packet={.sender="GS",.sender_len=2,.timestamp=11000,.payload=&stop,.payload_len=1};
+ if(!strcmp(argv[1],"storage")){storage_ready=false;}
+ else {assert(thread_comm_publish_command_cutoff(20000)==TX_SUCCESS);stale=true;} /* outside the window */
+ assert(Valve_Command_handler(&packet,0)==SEDS_OK);
+ assert(physical_off==1&&thread_comm_get_abort()&&broadcasts==1&&!sync_calls);
+ return 0;
+}
+'''
+  compile_case(code,'storage')
+  compile_case(code,'stale')
+
  def test_checked_local_serial_exhaustion_refuses_without_marker_or_owner(self):
   pre=re.sub(r'#ifdef VB\n.*?#endif','',prefix(),flags=re.S)
   code=pre+'\n#include "'+str((ROOT/'Core/Src/thread_comm.c').resolve())+'"\n'+r"""

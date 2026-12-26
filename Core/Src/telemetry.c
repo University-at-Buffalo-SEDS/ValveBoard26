@@ -295,7 +295,13 @@ SedsResult Valve_Command_handler(const SedsPacketView *pkt, void *user)
       return SEDS_OK;
     }
     if(stopped!=TX_QUEUE_ERROR)return SEDS_IO;
-    /* No prior accepted owner: retain ordinary cutoff/freshness admission. */
+    /* No accepted Launch in RAM (for example after a reset in flight): act
+     * at once like the marked ABORT message, without storage or freshness
+     * admission. Only a press stamped before a completed recovery is
+     * retired (board_recovery_manual_time_retired). */
+    (void)thread_comm_request_manual_abort_original_utc(network_stamp_of(pkt));
+    (void)telemetry_broadcast_abort("Valve board abort command");
+    return SEDS_OK;
   }
   /* An exact already committed original needs no new storage read/admission.
    * Refused/uncertain queue attempts never appear in this owner receipt. */

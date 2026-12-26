@@ -244,6 +244,7 @@ sequenceDiagram
   participant Q as thread_comm (depth 16)
   participant MAIN as VB Main thread
   GS->>NET: VALVE_COMMAND u8 (Ordered, prio 200)
+  Note over NET: 7 Abort from GS/RRLS acts first, without the stale/cutoff check (only a press from before a completed recovery is retired)
   NET->>NET: stale/cutoff check, malformed refused
   alt 7 Abort
     NET->>NET: thread_comm_request_manual_abort + ABORT echo
