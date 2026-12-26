@@ -6,7 +6,8 @@
 /* Bootloader version (LaunchCore config.h): a bundle carrying a newer one is
  * installed, and the boot-info block reports it. Boards before LaunchCore 4 ran
  * the default, 1. Raise it with every bootloader release. */
-#define LAUNCHCORE_BOOTLOADER_VERSION 2u
+/* 2 was LaunchCore 4.0.0; 3 is 4.1.0 (flash ECC handling in the bootloader). */
+#define LAUNCHCORE_BOOTLOADER_VERSION 3u
 
 /* One bootloader, no first stage (LaunchCore 4 requires saying so; see
  * docs/two_bootloader_copies.md there). Two copies do not fit: the bootloader

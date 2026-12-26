@@ -25,14 +25,14 @@ their arguments without formatting a console message. Station-bound reports
 and formatted buffers use the standard C formatting functions in both builds.
 
 CMake tracks SEDSNet `main` with an on-disk fallback when offline, and fetches
-SEDS LaunchCore 4.0.0 (pinned commit `69fe9be`); no dependency submodules are required.
+SEDS LaunchCore 4.1.0 (pinned commit `ae6c7b2`); no dependency submodules are required.
 LaunchCore packages factory, application, and `.seds` OTA images according to
 the BSP layout in `Bootloader/board_config.h`.
 The board keeps one bootloader (`LAUNCHCORE_BOOTLOADER_COPIES 0` in
 `Bootloader/launchcore_config.h`, which the application's LaunchCore sources
 include too): two copies and a first stage would need about 52 KiB, more than
-the 32 KiB bootloader region. The bootloader version is 2 (boards before
-LaunchCore 4 report 1). The application updates over the air by delta only; a
+the 32 KiB bootloader region. The bootloader version is 3 (LaunchCore 4.0.0
+builds report 2, earlier ones 1). The application updates over the air by delta only; a
 new bootloader needs a wired factory flash.
 
 The bootloader is a LaunchCore 3.0 signing bootloader: it runs only images
