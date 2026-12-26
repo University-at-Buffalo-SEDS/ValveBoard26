@@ -162,28 +162,37 @@ carries application images. Release sizes with 4.1.0: signing bootloader
 ## Store compaction on the pad
 
 A store write that finds the active 2 KiB bank full compacts first: it erases
-the other bank (a 2 KiB page) and copies the live records there, and the
-erase stalls code fetches. Before this, that could happen on any write,
-including the flight-state writes at and after Launch. Now, on the first
-telemetry-loop pass that sees the network FLIGHT_STATE Fill or Armed, the
-telemetry thread (where the flight state is persisted) calls
-`pad_compact_on_state()` (`Core/Src/pad_compact.c`), which calls
-`persistent_store_try_reserve()` and so LaunchCore's
-`launchcore_persist_reserve_strict()`: when fewer than
+the other bank (a 2 KiB page) and copies the live records there, and the erase
+stalls code fetches. Before this, that could happen on any write, including
+the flight-state writes at and after Launch. Now, on the first telemetry-loop
+pass that sees the network FLIGHT_STATE Fill or Armed, the telemetry thread
+(where the flight state is persisted) calls `pad_compact_on_state()`
+(`Core/Src/pad_compact.c`), which calls `persistent_store_try_reserve()` and
+so LaunchCore's `launchcore_persist_reserve_strict()`: when fewer than
 `PAD_COMPACT_BUDGET_BYTES` are free it compacts there, on the pad. The budget
 is twice the store writes possible from Fill on (eight flight-state changes,
-the recovery floor and boot generation; 656 B), so none of them compacts
-in flight. It runs once per entry into Fill or Armed, only on the telemetry
-thread, and does not wait for the store: when another owner holds it, it
-tries again on the next pass while the state lasts. A failure is counted
+the recovery floor and boot generation; 656 B), so none of them compacts in
+flight. It runs once per entry into Fill or Armed, only on the telemetry
+thread, and does not wait for the store: when another owner holds it, it tries
+again on the next pass while the state lasts. A failure is counted
 (`g_pad_compact_failures`, `g_pad_compact_status`) and sent as an error log
-message; it changes nothing else: no launch, valve or abort path waits on it,
-and store readiness is not touched. The compaction is the journaled one every
-write uses (commit word last), so a power cut in it is undone by the boot
-repair. `tests/test_pad_compact.py` runs the real module on the pinned
-LaunchCore store with the Valve Board's geometry: the flight's writes erase on a
-nearly full store without the reserve and erase nothing after it. Release
-application with it: 457,580 B of 458,240 (660 B free).
+message; it changes nothing else: no launch, valve or abort path waits on it.
+The reserve's result does not change store readiness
+(`persistent_store_try_reserve` does not go through `result()`). Taking and
+releasing the store is the same as for every receiver write
+(`persistent_store_try_enter`/`leave`): a call from an interrupt, off a thread
+or outside the runtime phase, or a mutex wait that is aborted or fails, marks
+the store faulted or clears its readiness. The telemetry-thread check runs
+first and the telemetry thread only runs in the runtime phase, so that is not
+reachable from here. If the store is busy on every pass until the state leaves
+Fill and Armed, the reserve is skipped without a report (`g_pad_compact_busy`
+counts the busy passes); other owners hold the store for a single write, so
+this needs it taken on every pass of the whole pad phase. The compaction is
+the journaled one every write uses (commit word last), so a power cut in it is
+undone by the boot repair. `tests/test_pad_compact.py` runs the real module on
+the pinned LaunchCore store with the Valve Board's geometry: the flight's
+writes erase on a nearly full store without the reserve and erase nothing
+after it. Release application with it: 457,580 B of 458,240 (660 B free).
 
 ## Hardware checks before flight (HITL)
 
