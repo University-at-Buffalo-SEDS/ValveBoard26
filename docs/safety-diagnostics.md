@@ -55,7 +55,16 @@ launch continuity wire is broken (`Core/Inc/vent_countdown.h`):
   withdrawn before the 5 s are up cancels its early vent. Never within 60 s of
   Launch (a wrong Landed cannot vent during the burn), and never sooner than
   150 s after the countdown started (its trigger or the last operator command),
-  except by Landed.
+  except by Landed. A Landed seen at t < 55 s after Launch is therefore delayed
+  by 55 − t s beyond its 5 s (the vent waits for Launch + 60 s); from t = 55 s
+  on it vents 5 s after Landed.
+- Both times run only inside the countdown: it still needs the link lost or
+  the continuity wire broken. With the link up and continuity intact (the
+  vehicle on the stand) neither the 4-minute nor the Landed vent fires, and
+  nothing vents until a trigger appears (then the times above apply, with the
+  150 s from that trigger; a Landed told before the trigger is ignored). That is the existing design, kept on purpose: an
+  operator in control decides; in flight continuity breaks at liftoff, so the
+  countdown always runs.
 - It is cancelled only when the heartbeat is present AND continuity is intact,
   or by an applied operator valve command (which also restarts a full countdown
   if a trigger persists). A trigger clearing while the other persists keeps

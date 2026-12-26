@@ -313,6 +313,69 @@ int main(int argc,char**argv){
   compile_case(code,'retired')
   compile_case(code,'accepted')
 
+ def test_trusted_manual_stop_retired_by_floor_and_untrusted_sender_fall_through(self):
+  # The reset-in-flight CMD_ABORT path above: a trusted press stamped before
+  # a completed recovery floor is retired (no latch, no physical stop), and
+  # an untrusted sender never takes that path: it falls through to the old
+  # storage cutoff and freshness admission.
+  telemetry=(ROOT/'Core/Src/telemetry.c').read_text()
+  pre=re.sub(r'#ifdef VB\n.*?#endif','',prefix(),flags=re.S)
+  stub='uint8_t board_recovery_manual_time_retired(uint64_t source){(void)source;return 0;}'
+  assert stub in pre
+  pre=pre.replace(stub,'static uint64_t completed_floor;uint8_t board_recovery_manual_time_retired(uint64_t source){return source&&source<completed_floor;}')
+  code=pre+r'''
+typedef int SedsResult;
+#define SEDS_OK 0
+#define SEDS_ERR -1
+#define SEDS_BAD_ARG -2
+#define SEDS_IO -3
+#define SEDS_HANDLER_ERROR -4
+typedef struct{uint32_t ty;const char*sender;size_t sender_len;uint64_t timestamp;const uint8_t*payload;size_t payload_len;uint16_t time_epoch;}SedsPacketView;
+#include "network_stamp.h"
+static struct{void*r;}g_router;
+static unsigned sync_calls,broadcasts,physical_off;
+static bool trusted=true,stale;
+static unsigned g_sim_valve_commands_received,g_sim_valve_open_seen,g_sim_groundstation_confirmation_received;
+static int board_recovery_sync_command_cutoff(void){sync_calls++;return storage_ready?SEDS_OK:SEDS_IO;}
+static bool board_recovery_command_is_stale(const SedsPacketView*p){(void)p;return stale;}
+static bool board_recovery_manual_stop_source_allowed(void*r,const SedsPacketView*p){(void)r;(void)p;return trusted;}
+static int telemetry_broadcast_abort(const char*reason){assert(reason);broadcasts++;return 0;}
+static int32_t seds_pkt_get_u8(const SedsPacketView*p,uint8_t*out,size_t count){assert(count==1U);*out=p->payload[0];return 1;}
+static void physical_stop(void){physical_off++;}
+'''+function(telemetry,'Valve_Command_handler')+r'''
+int main(int argc,char**argv){
+ assert(argc==2);board_abort_latch_init();board_launch_latch_set();board_abort_latch_init();
+ TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==TX_SUCCESS);
+ assert(thread_comm_bind_manual_stop_apply(physical_stop)==TX_SUCCESS);
+ assert(board_launch_latch_is_set()&&!thread_comm_launch_continuity());
+ const uint8_t stop=CMD_ABORT;
+ SedsPacketView packet={.sender="GS",.sender_len=2,.timestamp=11000,.payload=&stop,.payload_len=1};
+ if(!strcmp(argv[1],"retired")){
+  completed_floor=20000; /* a recovery completed after the press was stamped */
+  assert(Valve_Command_handler(&packet,0)==SEDS_OK);
+  assert(!physical_off&&!thread_comm_get_abort()&&!sync_calls);
+  /* The same press stamped after the floor still acts. */
+  packet.timestamp=21000;
+  assert(Valve_Command_handler(&packet,0)==SEDS_OK);
+  assert(physical_off==1&&thread_comm_get_abort()&&!sync_calls);
+  return 0;
+ }
+ trusted=false;
+ if(!strcmp(argv[1],"untrusted-storage")){
+  storage_ready=false;
+  assert(Valve_Command_handler(&packet,0)==SEDS_IO);
+ } else {
+  assert(!strcmp(argv[1],"untrusted-stale"));stale=true;
+  assert(Valve_Command_handler(&packet,0)==SEDS_OK); /* refused: acknowledged, never admitted */
+ }
+ assert(sync_calls==1&&!physical_off&&!thread_comm_get_abort()&&!broadcasts);
+ return 0;
+}
+'''
+  compile_case(code,'retired')
+  compile_case(code,'untrusted-storage')
+  compile_case(code,'untrusted-stale')
+
  def test_checked_local_serial_exhaustion_refuses_without_marker_or_owner(self):
   pre=re.sub(r'#ifdef VB\n.*?#endif','',prefix(),flags=re.S)
   code=pre+'\n#include "'+str((ROOT/'Core/Src/thread_comm.c').resolve())+'"\n'+r"""
