@@ -1,6 +1,7 @@
 """Actual boot outputs and storage safe-off guard after a reset following Launch.
 
-A watchdog, brownout or NRST reset keeps the TAMP launch marker. Opening Vent
+A watchdog, brownout or NRST reset keeps the TAMP launch marker. The storage
+safe-off guard is checked both in the control loop and in handle_command. Opening Vent
 and Dump then would drain the oxidiser tank of a burning motor; only an
 explicit Stop, operator valve command or the post-Launch auto-vent may do
 that after Launch, and a reset after the auto-vent must not close them again.
@@ -65,6 +66,8 @@ static int thread_comm_bind_launch_stop(void (*stop)(void)) { (void)stop; return
 /*ACTUAL_HELPERS*/
 static void boot(ULONG initial_input) /*ACTUAL_PROLOGUE*/
 static void loop_guard(void) { /*ACTUAL_GUARD*/ }
+/* The same guard in handle_command (an operator command while storage is not ready). */
+static void command_guard(void) { /*ACTUAL_COMMAND_GUARD*/ }
 static bool vented_marker;
 static void reset_with(bool launched, bool aborted) {
   memset(&tamp, 0, sizeof tamp);
@@ -90,6 +93,13 @@ int main(void) {
   assert(!g_no_servo_open_state && !g_nitrous_servo_open_state);
   loop_guard();
   assert(!g_no_servo_open_state && !g_nitrous_servo_open_state);
+  command_guard();
+  assert(!g_no_servo_open_state && !g_nitrous_servo_open_state && !g_pilot_valve_state);
+  /* On the pad and after a Stop the command guard still forces safe-off. */
+  reset_with(false, false); g_no_servo_open_state = g_nitrous_servo_open_state = 0U;
+  command_guard(); assert(g_no_servo_open_state && g_nitrous_servo_open_state);
+  reset_with(true, true); g_no_servo_open_state = g_nitrous_servo_open_state = 0U;
+  command_guard(); assert(g_no_servo_open_state && g_nitrous_servo_open_state);
   /* Reset after the post-Launch auto-vent: the marker keeps it vented. */
   vented_marker = true;
   reset_with(true, false);
@@ -116,13 +126,16 @@ class PostlaunchResetOutputTests(unittest.TestCase):
         prologue = entry[entry.index('{'):entry.index('    thread_comm_msg_t msg;')] + '}'
         guard = re.search(r'^\s*if \(!persistent_store_controls_ready\(\)[^\n]*main_thread_force_outputs_safe_off\(\);',
                           entry, re.M).group(0)
+        command_guard = re.search(r'^\s*if\s*\(!thread_comm_launch_continuity\(\)[^\n]*main_thread_force_outputs_safe_off\(\);',
+                                  function(main, 'handle_command'), re.M).group(0)
         names = ['manual_stop_apply_locked', 'main_thread_force_outputs_safe_off', 'pilot_valve_off',
                  'nitrous_valve_open', 'normally_open_valve_open']
         names += [n for n in ['post_launch_reset_hold', 'nitrous_valve_close', 'normally_open_valve_close']
                   if re.search(r'^[^\n;]*\b' + n + r'\(void\)\s*\{', main, re.M)]
         helpers = '\n'.join(function(main, n) for n in names)
         source = STUB + latch + HARNESS.replace('/*ACTUAL_HELPERS*/', helpers) \
-            .replace('/*ACTUAL_PROLOGUE*/', prologue).replace('/*ACTUAL_GUARD*/', guard)
+            .replace('/*ACTUAL_PROLOGUE*/', prologue).replace('/*ACTUAL_GUARD*/', guard) \
+            .replace('/*ACTUAL_COMMAND_GUARD*/', command_guard)
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'test.c'
             exe = Path(tmp) / 'test'

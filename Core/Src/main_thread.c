@@ -512,7 +512,9 @@ static void vent_operator_command(void);
 static void handle_command(thread_comm_msg_t cmd,uint32_t command_epoch){
     if(cmd==CMD_ABORT){(void)thread_comm_request_manual_abort();return;}
     if (!persistent_store_controls_ready()) {
-        if(!thread_comm_launch_continuity())main_thread_force_outputs_safe_off();
+        /* Same hold as the control loop: after a reset following Launch the
+         * tank of a burning motor is not drained here either. */
+        if(!thread_comm_launch_continuity()&&!post_launch_reset_hold())main_thread_force_outputs_safe_off();
         return;
     }
 
