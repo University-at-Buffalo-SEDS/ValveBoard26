@@ -14,11 +14,10 @@ void vent_countdown_boot(vent_countdown_t *v, uint64_t now_ms, uint8_t launched,
     *v = (vent_countdown_t){0};
     v->boot_ms = now_ms;
     if (launched) {
-        if (elapsed_s > VENT_GUARD_S) elapsed_s = VENT_GUARD_S;
+        if (elapsed_s > VENT_ELAPSED_MAX_S) elapsed_s = VENT_ELAPSED_MAX_S;
         v->launched = 1U;
         v->elapsed_base_s = elapsed_s;
         v->base_ms = now_ms;
-        v->guard_ms = now_ms + (uint64_t)(VENT_GUARD_S - elapsed_s) * 1000U;
         if (vented) v->state = VENT_CD_VENTED;
     }
     /* A retained vent is announced at once; a quiet boot owes nothing. */
@@ -26,9 +25,15 @@ void vent_countdown_boot(vent_countdown_t *v, uint64_t now_ms, uint8_t launched,
 }
 
 static uint64_t later(uint64_t a, uint64_t b) { return a > b ? a : b; }
+static uint64_t since(uint64_t now_ms, uint64_t at_ms) { return now_ms >= at_ms ? now_ms - at_ms : 0U; }
+static uint64_t since_launch_ms(const vent_countdown_t *v, uint64_t now_ms)
+{
+    return (uint64_t)v->elapsed_base_s * 1000U + since(now_ms, v->base_ms);
+}
 
 uint8_t vent_countdown_step(vent_countdown_t *v, uint64_t now_ms, uint8_t launched,
-                            uint64_t heartbeat_ms, uint64_t continuity_since_ms)
+                            uint64_t heartbeat_ms, uint64_t continuity_since_ms,
+                            uint64_t landed_ms)
 {
     if (!launched) {
         /* Abort or recovery: the Abort safe state or the operator owns it. */
@@ -42,7 +47,6 @@ uint8_t vent_countdown_step(vent_countdown_t *v, uint64_t now_ms, uint8_t launch
         v->launched = 1U;
         v->elapsed_base_s = 0U;
         v->base_ms = now_ms;
-        v->guard_ms = now_ms + VENT_BURN_GUARD_MS;
     }
     if (v->state == VENT_CD_VENTED) return 0U;
 
@@ -62,10 +66,14 @@ uint8_t vent_countdown_step(vent_countdown_t *v, uint64_t now_ms, uint8_t launch
             const uint64_t c = later(continuity_since_ms, v->operator_ms);
             if (c < start) start = c;
         }
-        v->deadline_ms = later(start + VENT_AFTER_LINK_LOSS_MS, v->guard_ms);
+        v->start_ms = start;
         v->state = VENT_CD_COUNTING;
     }
-    return now_ms >= v->deadline_ms;
+    const uint8_t landed = landed_ms != 0U && now_ms >= landed_ms;
+    const uint64_t left = post_launch_vent_remaining_ms(since_launch_ms(v, now_ms), since(now_ms, v->start_ms),
+                                                        landed, landed ? now_ms - landed_ms : 0U);
+    v->deadline_ms = now_ms + left;
+    return left == 0U;
 }
 
 void vent_countdown_vented(vent_countdown_t *v, uint64_t now_ms)
@@ -92,8 +100,8 @@ uint32_t vent_countdown_remaining_ms(const vent_countdown_t *v, uint64_t now_ms)
 uint32_t vent_countdown_elapsed_s(const vent_countdown_t *v, uint64_t now_ms)
 {
     if (!v->launched) return 0U;
-    const uint64_t s = v->elapsed_base_s + (now_ms >= v->base_ms ? (now_ms - v->base_ms) / 1000U : 0U);
-    return s > VENT_GUARD_S ? VENT_GUARD_S : (uint32_t)s;
+    const uint64_t s = since_launch_ms(v, now_ms) / 1000U;
+    return s > VENT_ELAPSED_MAX_S ? VENT_ELAPSED_MAX_S : (uint32_t)s;
 }
 
 uint8_t vent_countdown_report_due(const vent_countdown_t *v, uint64_t now_ms)

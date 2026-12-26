@@ -1,7 +1,7 @@
 """Post-Launch auto-vent countdown on the production sources.
 
-The decision module (vent_countdown.c) is exercised directly with a 1 ms
-control loop. The control-owner service, the operator command path and the
+The decision module (vent_countdown.c with post_launch_vent_rule.c) is
+exercised directly with a 1 ms control loop. The control-owner service, the operator command path and the
 valve effects are extracted from main_thread.c and run against the real
 thread_comm.c and board_abort_latch.c with inert drivers, so the vent order,
 the state-owner recheck, the backup-register marker and the reset hold are the
@@ -22,13 +22,13 @@ MODULE_HARNESS = r'''
 #include <string.h>
 #include "vent_countdown.h"
 static vent_countdown_t v;
-static uint64_t now, hb, cont;
+static uint64_t now, hb, cont, landed_at;
 static uint8_t launched, vented_at_set;
 static uint64_t vented_at;
 /* One control loop per ms; apply the vent at once like the owner. */
 static void run_until(uint64_t end){
  for(;now<end;now++){
-  if(vent_countdown_step(&v,now,launched,hb,cont)){
+  if(vent_countdown_step(&v,now,launched,hb,cont,landed_at)){
    assert(v.state==VENT_CD_COUNTING);vent_countdown_vented(&v,now);
    assert(!vented_at_set);vented_at=now;vented_at_set=1;
   }
@@ -37,14 +37,15 @@ static void run_until(uint64_t end){
 /* Heartbeats every 500 ms while the link is up. */
 static void link_up_until(uint64_t end){for(;now<end;){hb=now?now:1;run_until(now+500U>end?end:now+500U);}}
 static void live(uint64_t launch_at){
- memset(&v,0,sizeof v);now=0;hb=0;cont=0;launched=0;vented_at=0;vented_at_set=0;
+ memset(&v,0,sizeof v);now=0;hb=0;cont=0;landed_at=0;launched=0;vented_at=0;vented_at_set=0;
  vent_countdown_boot(&v,0,0,0,0);
  link_up_until(launch_at);launched=1;
 }
 
-/* Link lost after Launch: counting from the last heartbeat, vent at +150 s. */
+/* Link lost late after Launch: counting from the last heartbeat, vent at
+ * +150 s (later than Launch + 4 minutes here). */
 static void loss_vents(void){
- live(10000);link_up_until(100000);const uint64_t last=hb;
+ live(10000);link_up_until(200000);const uint64_t last=hb;
  run_until(last+VENT_LINK_LOSS_DETECT_MS-1U);assert(v.state==VENT_CD_IDLE);
  run_until(last+VENT_LINK_LOSS_DETECT_MS+1U);assert(v.state==VENT_CD_COUNTING&&v.triggers==VENT_CD_LINK);
  assert(vent_countdown_remaining_ms(&v,now)==VENT_AFTER_LINK_LOSS_MS-VENT_LINK_LOSS_DETECT_MS-1U);
@@ -65,20 +66,20 @@ static void return_cancels_then_restart(void){
  run_until(last+VENT_AFTER_LINK_LOSS_MS+1U);assert(vented_at==last+VENT_AFTER_LINK_LOSS_MS);
 }
 
-/* Never a vent within Launch + VENT_BURN_GUARD_MS, whatever the triggers. */
+/* Without Landed, never a vent within Launch + 4 minutes, whatever the triggers. */
 static void burn_guard(void){
  /* Link lost long before Launch, continuity broken at Launch. */
  const uint64_t launch_at=200000U;
  live(0);launched=0;hb=1;run_until(launch_at);launched=1;cont=launch_at;
- run_until(launch_at+VENT_BURN_GUARD_MS);assert(!vented_at_set&&v.state==VENT_CD_COUNTING&&v.triggers==3U);
- run_until(launch_at+VENT_BURN_GUARD_MS+1U);assert(vented_at==launch_at+VENT_BURN_GUARD_MS);
+ run_until(launch_at+VENT_AFTER_LAUNCH_MS);assert(!vented_at_set&&v.state==VENT_CD_COUNTING&&v.triggers==3U);
+ run_until(launch_at+VENT_AFTER_LAUNCH_MS+1U);assert(vented_at==launch_at+VENT_AFTER_LAUNCH_MS);
  /* Sweep: every loss instant around Launch. */
  for(uint64_t loss=150000U;loss<=launch_at+20000U;loss+=1000U){
-  live(0);launched=0;link_up_until(loss<launch_at?loss:launch_at);launched=1;
+  live(0);launched=0;link_up_until(loss<launch_at?loss:launch_at);run_until(launch_at);launched=1;
   if(loss>launch_at)link_up_until(loss);
-  const uint64_t last=hb;run_until(launch_at+300000U);
-  assert(vented_at_set&&vented_at>=launch_at+VENT_BURN_GUARD_MS);
-  const uint64_t expect=last+VENT_AFTER_LINK_LOSS_MS>launch_at+VENT_BURN_GUARD_MS?last+VENT_AFTER_LINK_LOSS_MS:launch_at+VENT_BURN_GUARD_MS;
+  const uint64_t last=hb;run_until(launch_at+400000U);
+  assert(vented_at_set&&vented_at>=launch_at+VENT_AFTER_LAUNCH_MS);
+  const uint64_t expect=last+VENT_AFTER_LINK_LOSS_MS>launch_at+VENT_AFTER_LAUNCH_MS?last+VENT_AFTER_LINK_LOSS_MS:launch_at+VENT_AFTER_LAUNCH_MS;
   assert(vented_at==expect);
  }
 }
@@ -99,7 +100,7 @@ static void operator_cancels(void){
 
 /* Continuity broken with the heartbeat present still counts down. */
 static void continuity_only(void){
- live(10000);link_up_until(70000);cont=now;const uint64_t brk=cont;
+ live(10000);link_up_until(120000);cont=now;const uint64_t brk=cont;
  link_up_until(brk+1U);assert(v.state==VENT_CD_COUNTING&&v.triggers==VENT_CD_CONTINUITY);
  link_up_until(brk+VENT_AFTER_LINK_LOSS_MS);assert(!vented_at_set);
  link_up_until(brk+VENT_AFTER_LINK_LOSS_MS+1U);assert(vented_at==brk+VENT_AFTER_LINK_LOSS_MS);
@@ -110,7 +111,7 @@ static void continuity_only(void){
 
 /* Both triggers; the earlier one sets the deadline, which then stays fixed. */
 static void both_triggers(void){
- live(10000);link_up_until(80000);cont=now;const uint64_t brk=cont;
+ live(10000);link_up_until(110000);cont=now;const uint64_t brk=cont;
  link_up_until(brk+20000U);const uint64_t last=hb;run_until(last+VENT_LINK_LOSS_DETECT_MS+1U);
  assert(v.state==VENT_CD_COUNTING&&v.triggers==3U);
  char text[VENT_REPORT_MAX];vent_countdown_format_report(&v,now,text,sizeof text);
@@ -123,47 +124,55 @@ static void both_triggers(void){
 
 /* Continuity restored while the link is still lost: keeps counting. */
 static void continuity_restored_link_lost(void){
- live(10000);link_up_until(60000);const uint64_t last=hb;
+ live(10000);link_up_until(110000);const uint64_t last=hb;
  run_until(last+VENT_LINK_LOSS_DETECT_MS+1U);assert(v.triggers==VENT_CD_LINK);
- cont=now;run_until(100000U);assert(v.state==VENT_CD_COUNTING&&v.triggers==3U);
+ cont=now;run_until(150000U);assert(v.state==VENT_CD_COUNTING&&v.triggers==3U);
  const uint64_t deadline=v.deadline_ms;assert(deadline==last+VENT_AFTER_LINK_LOSS_MS);
- cont=0;run_until(120000U);assert(v.state==VENT_CD_COUNTING&&v.triggers==VENT_CD_LINK&&v.deadline_ms==deadline);
+ cont=0;run_until(170000U);assert(v.state==VENT_CD_COUNTING&&v.triggers==VENT_CD_LINK&&v.deadline_ms==deadline);
  run_until(deadline+1U);assert(vented_at==deadline);
 }
 
-/* Reset after Launch: no link at boot vents 150 s after boot. */
+/* Reset after Launch: no link at boot vents at the later of 150 s after boot
+ * and 4 minutes after Launch (from the persisted elapsed time). */
 static void reboot_no_link(void){
- for(uint32_t elapsed=0;elapsed<=VENT_GUARD_S+5U;elapsed+=5U){
-  memset(&v,0,sizeof v);now=0;hb=0;cont=0;launched=1;vented_at_set=0;
+ for(uint32_t elapsed=0;elapsed<=VENT_ELAPSED_MAX_S+5U;elapsed+=5U){
+  memset(&v,0,sizeof v);now=0;hb=0;cont=0;landed_at=0;launched=1;vented_at_set=0;
   vent_countdown_boot(&v,0,1,elapsed,0);
   run_until(VENT_LINK_LOSS_DETECT_MS);assert(v.state==VENT_CD_IDLE);
   run_until(VENT_LINK_LOSS_DETECT_MS+1U);assert(v.state==VENT_CD_COUNTING);
-  run_until(VENT_AFTER_LINK_LOSS_MS);assert(!vented_at_set);
-  run_until(VENT_AFTER_LINK_LOSS_MS+1U);assert(vented_at==VENT_AFTER_LINK_LOSS_MS);
-  assert(vent_countdown_elapsed_s(&v,now)==VENT_GUARD_S);
+  const uint32_t e=elapsed>VENT_ELAPSED_MAX_S?VENT_ELAPSED_MAX_S:elapsed;
+  const uint64_t to_launch=(uint64_t)(VENT_ELAPSED_MAX_S-e)*1000U;
+  const uint64_t expect=to_launch>VENT_AFTER_LINK_LOSS_MS?to_launch:VENT_AFTER_LINK_LOSS_MS;
+  run_until(expect);assert(!vented_at_set);
+  run_until(expect+1U);assert(vented_at==expect);
+  assert(vent_countdown_elapsed_s(&v,now)==VENT_ELAPSED_MAX_S);
  }
- /* The persisted elapsed time continues the guard across the reset. */
+ /* The persisted elapsed time continues across the reset. */
  memset(&v,0,sizeof v);vent_countdown_boot(&v,1000,1,20,0);
- assert(v.guard_ms==1000U+(VENT_GUARD_S-20U)*1000U&&vent_countdown_elapsed_s(&v,3500)==22U);
- vent_countdown_boot(&v,1000,1,0xFFFFU,0);assert(v.guard_ms==1000U&&vent_countdown_elapsed_s(&v,1000)==VENT_GUARD_S);
- /* Continuity broken at boot, heartbeat present: vents 150 s after boot. */
- memset(&v,0,sizeof v);now=0;hb=0;cont=1;launched=1;vented_at_set=0;vent_countdown_boot(&v,0,1,0,0);
- link_up_until(VENT_AFTER_LINK_LOSS_MS+1U);assert(!vented_at_set);link_up_until(VENT_AFTER_LINK_LOSS_MS+2U);assert(vented_at==VENT_AFTER_LINK_LOSS_MS+1U);
+ assert(vent_countdown_elapsed_s(&v,3500)==22U);
+ vent_countdown_boot(&v,1000,1,0xFFFFU,0);assert(vent_countdown_elapsed_s(&v,1000)==VENT_ELAPSED_MAX_S);
+ /* Continuity broken at boot, heartbeat present: 4 minutes after Launch. */
+ memset(&v,0,sizeof v);now=0;hb=0;cont=1;landed_at=0;launched=1;vented_at_set=0;vent_countdown_boot(&v,0,1,0,0);
+ link_up_until(VENT_AFTER_LAUNCH_MS);assert(!vented_at_set);link_up_until(VENT_AFTER_LAUNCH_MS+1U);assert(vented_at==VENT_AFTER_LAUNCH_MS);
+ /* Landed told after the reboot: 5 s later. */
+ memset(&v,0,sizeof v);now=0;hb=0;cont=1;landed_at=0;launched=1;vented_at_set=0;vent_countdown_boot(&v,0,1,90,0);
+ link_up_until(20000U);landed_at=now;link_up_until(landed_at+VENT_AFTER_LANDED_MS);assert(!vented_at_set);
+ link_up_until(landed_at+VENT_AFTER_LANDED_MS+1U);assert(vented_at==landed_at+VENT_AFTER_LANDED_MS);
  /* A vented board boots vented and owes an immediate report. */
- vent_countdown_boot(&v,0,1,VENT_GUARD_S,1);assert(v.state==VENT_CD_VENTED&&vent_countdown_report_due(&v,0));
- assert(!vent_countdown_step(&v,1,1,0,1));
+ vent_countdown_boot(&v,0,1,VENT_ELAPSED_MAX_S,1);assert(v.state==VENT_CD_VENTED&&vent_countdown_report_due(&v,0));
+ assert(!vent_countdown_step(&v,1,1,0,1,0));
 }
 
 /* Reset after Launch with the link present: holds closed indefinitely. */
 static void reboot_link_present(void){
- memset(&v,0,sizeof v);now=0;hb=0;cont=0;launched=1;vented_at_set=0;
+ memset(&v,0,sizeof v);now=0;hb=0;cont=0;landed_at=0;launched=1;vented_at_set=0;
  vent_countdown_boot(&v,0,1,0,0);
  run_until(2000U);link_up_until(3600000U);assert(!vented_at_set&&v.state==VENT_CD_IDLE);
 }
 
 /* Before Launch nothing ever counts or vents (pre-Launch abort unchanged). */
 static void no_vent_before_launch(void){
- memset(&v,0,sizeof v);now=0;hb=0;cont=1;launched=0;vented_at_set=0;
+ memset(&v,0,sizeof v);now=0;hb=0;cont=1;landed_at=1;launched=0;vented_at_set=0;
  vent_countdown_boot(&v,0,0,0,0);run_until(1000000U);assert(!vented_at_set&&v.state==VENT_CD_IDLE);
  assert(!vent_countdown_report_due(&v,now));vent_countdown_operator(&v,now);assert(v.operator_ms==0);
  /* An Abort during the countdown (launch latch without Abort is gone) idles. */
@@ -173,7 +182,7 @@ static void no_vent_before_launch(void){
 
 static void reports(void){
  char t[VENT_REPORT_MAX];
- live(10000);link_up_until(20000);
+ live(10000);link_up_until(110000);
  assert(!vent_countdown_report_due(&v,now));
  const uint64_t last=hb;run_until(last+VENT_LINK_LOSS_DETECT_MS+1U);
  assert(vent_countdown_report_due(&v,now));
@@ -194,10 +203,74 @@ static void reports(void){
  char tiny[8];vent_countdown_format_report(&v,now,tiny,sizeof tiny);assert(strlen(tiny)==7);
 }
 
+/* Flight: continuity breaks at liftoff, link up. No vent at 60 s or 150 s
+ * after Launch (the old rule vented at 150 s); vent at 4 minutes. */
+static void flight_four_minutes(void){
+ const uint64_t launch_at=10000U;live(launch_at);cont=launch_at+1U;
+ link_up_until(launch_at+VENT_BURN_GUARD_MS+1U);assert(!vented_at_set&&v.state==VENT_CD_COUNTING);
+ link_up_until(launch_at+VENT_AFTER_LINK_LOSS_MS+2U);assert(!vented_at_set);
+ link_up_until(launch_at+VENT_AFTER_LAUNCH_MS);assert(!vented_at_set);
+ link_up_until(launch_at+VENT_AFTER_LAUNCH_MS+1U);assert(vented_at==launch_at+VENT_AFTER_LAUNCH_MS);
+ /* Link lost at liftoff too: the same. */
+ live(launch_at);cont=launch_at+1U;run_until(launch_at+VENT_AFTER_LAUNCH_MS);assert(!vented_at_set);
+ run_until(launch_at+VENT_AFTER_LAUNCH_MS+1U);assert(vented_at==launch_at+VENT_AFTER_LAUNCH_MS);
+}
+
+/* Told Landed: vent 5 s later, whichever comes first. */
+static void landed_vents(void){
+ const uint64_t launch_at=10000U;
+ for(uint64_t at=launch_at+70000U;at<=launch_at+VENT_AFTER_LAUNCH_MS;at+=10000U){
+  live(launch_at);cont=launch_at+1U;link_up_until(at);landed_at=at;
+  link_up_until(at+VENT_AFTER_LANDED_MS+10U);
+  const uint64_t expect=at+VENT_AFTER_LANDED_MS<launch_at+VENT_AFTER_LAUNCH_MS?at+VENT_AFTER_LANDED_MS:launch_at+VENT_AFTER_LAUNCH_MS;
+  assert(vented_at_set&&vented_at==expect);
+ }
+ /* Report while counting shows the Landed deadline. */
+ live(launch_at);cont=launch_at+1U;link_up_until(launch_at+100000U);landed_at=now;run_until(now+1000U);
+ char t[VENT_REPORT_MAX];vent_countdown_format_report(&v,now,t,sizeof t);
+ assert(!strcmp(t,"Valve Board auto-vent in 4 s: continuity broken [K4]"));
+ /* Landed withdrawn (state left Landed) before 5 s: back to 4 minutes. */
+ live(launch_at);cont=launch_at+1U;link_up_until(launch_at+100000U);landed_at=now;
+ link_up_until(now+4000U);landed_at=0;link_up_until(launch_at+VENT_AFTER_LAUNCH_MS);assert(!vented_at_set);
+ link_up_until(launch_at+VENT_AFTER_LAUNCH_MS+1U);assert(vented_at==launch_at+VENT_AFTER_LAUNCH_MS);
+}
+
+/* Landed during the burn: not before Launch + 60 s. */
+static void landed_burn_guard(void){
+ const uint64_t launch_at=10000U;live(launch_at);cont=launch_at+1U;link_up_until(launch_at+20000U);
+ landed_at=now;link_up_until(launch_at+VENT_BURN_GUARD_MS);assert(!vented_at_set);
+ link_up_until(launch_at+VENT_BURN_GUARD_MS+1U);assert(vented_at==launch_at+VENT_BURN_GUARD_MS);
+}
+
+/* Landed told before Launch is ignored. */
+static void landed_before_launch(void){
+ memset(&v,0,sizeof v);now=0;hb=0;cont=0;launched=0;vented_at=0;vented_at_set=0;
+ vent_countdown_boot(&v,0,0,0,0);link_up_until(5000U);landed_at=now;link_up_until(10000U);
+ launched=1;cont=now+1U;link_up_until(10000U+VENT_AFTER_LAUNCH_MS);assert(!vented_at_set);
+ link_up_until(10000U+VENT_AFTER_LAUNCH_MS+1U);assert(vented_at==10000U+VENT_AFTER_LAUNCH_MS);
+}
+
+/* Operator valve command after Landed: the operator has control; a Landed
+ * from before the command is ignored, one after it vents 5 s later. */
+static void landed_and_operator(void){
+ const uint64_t launch_at=10000U;live(launch_at);cont=launch_at+1U;link_up_until(launch_at+200000U);
+ landed_at=now;link_up_until(now+2000U);vent_countdown_operator(&v,now);const uint64_t cmd=now;
+ link_up_until(cmd+VENT_AFTER_LINK_LOSS_MS);assert(!vented_at_set);
+ link_up_until(cmd+VENT_AFTER_LINK_LOSS_MS+1U);assert(vented_at==cmd+VENT_AFTER_LINK_LOSS_MS);
+ live(launch_at);cont=launch_at+1U;link_up_until(launch_at+200000U);vent_countdown_operator(&v,now);
+ link_up_until(now+3000U);landed_at=now;link_up_until(landed_at+VENT_AFTER_LANDED_MS);assert(!vented_at_set);
+ link_up_until(landed_at+VENT_AFTER_LANDED_MS+1U);assert(vented_at==landed_at+VENT_AFTER_LANDED_MS);
+}
+
 int main(int argc,char**argv){
  if(argc<2)return 2;
  const char*c=argv[1];
- if(!strcmp(c,"loss"))loss_vents();
+ if(!strcmp(c,"flight"))flight_four_minutes();
+ else if(!strcmp(c,"landed"))landed_vents();
+ else if(!strcmp(c,"landed_guard"))landed_burn_guard();
+ else if(!strcmp(c,"landed_before_launch"))landed_before_launch();
+ else if(!strcmp(c,"landed_operator"))landed_and_operator();
+ else if(!strcmp(c,"loss"))loss_vents();
  else if(!strcmp(c,"return"))return_cancels_then_restart();
  else if(!strcmp(c,"guard"))burn_guard();
  else if(!strcmp(c,"operator"))operator_cancels();
@@ -318,7 +391,7 @@ static void operator_valve(uint8_t cmd){handle_command(cmd,thread_comm_manual_ep
 
 /* Loss after Launch: vent at last heartbeat + 150 s, in the Abort order. */
 static void loss_case(void){
- power_on();loop_ms(10000,500);launch();loop_ms(60000,500);const unsigned long last=ticks;
+ power_on();loop_ms(10000,500);launch();loop_ms(150000,500);const unsigned long last=ticks;
  order_len=0;loop_ms(VENT_AFTER_LINK_LOSS_MS-1U,0);assert(!vent_hw&&!dump_hw&&order_len==0);
  assert(has_prefix("Valve Board auto-vent in 145 s: link lost [L145]"));
  loop_ms(1,0);assert(ticks==last+VENT_AFTER_LINK_LOSS_MS);
@@ -376,13 +449,14 @@ static void owner_case(void){
  assert(!thread_comm_post_launch_vent_effect(count_call,&called)&&called==3);
 }
 
-/* Reset after Launch: hold closed; vent after 150 s without link; hold with link. */
+/* Reset after Launch: hold closed; without link vent 4 minutes after Launch
+ * (persisted elapsed time); hold with link. */
 static void reboot_case(void){
  power_on();loop_ms(10000,500);launch();loop_ms(30001,500);
  assert(vent_countdown_elapsed_s(&g_vent,ticks)==30U);
  ticks=0;boot_board();assert(!vent_hw&&!dump_hw&&board_launch_latch_is_set());
- assert(g_vent.guard_ms==(VENT_GUARD_S-30U)*1000U);
- loop_ms(VENT_AFTER_LINK_LOSS_MS-1U,0);assert(!vent_hw&&!dump_hw);
+ assert(vent_countdown_elapsed_s(&g_vent,0)==30U);
+ loop_ms(VENT_AFTER_LAUNCH_MS-30000U-1U,0);assert(!vent_hw&&!dump_hw);
  loop_ms(1,0);assert(vent_hw&&dump_hw&&!pilot_hw&&!strcmp(order,"VDp"));
  /* Link present after the reset: holds closed for an hour. */
  power_on();loop_ms(10000,500);launch();loop_ms(70000,500);
@@ -390,13 +464,30 @@ static void reboot_case(void){
  /* Continuity broken at boot with the link present: vents 150 s after it. */
  ticks=0;boot_board();loop_ms(1,500);continuity_since=1;
  loop_ms(VENT_AFTER_LINK_LOSS_MS-1U,500);assert(!vent_hw);loop_ms(1,500);assert(vent_hw&&dump_hw);
- /* A torn marker reads as absent: full guard, not vented. */
- tamp.BKP27R=0;ticks=0;boot_board();assert(!vent_hw&&g_vent.state==VENT_CD_IDLE&&g_vent.guard_ms==VENT_BURN_GUARD_MS);
+ /* A torn marker reads as absent: no elapsed time, not vented. */
+ tamp.BKP27R=0;ticks=0;boot_board();assert(!vent_hw&&g_vent.state==VENT_CD_IDLE&&vent_countdown_elapsed_s(&g_vent,0)==0U);
  /* Recovery clears the marker with the launch latch. */
  board_vent_marker_store(10,1);assert(board_abort_latch_clear_for_recovery());
  assert(!tamp.BKP26R&&!tamp.BKP27R&&!board_vent_marker_vented());
  /* A new Launch marker starts a clean vent marker. */
  power_on();board_vent_marker_store(10,1);loop_ms(10000,500);launch();assert(!board_vent_marker_vented());
+}
+
+/* The station's Landed (network FLIGHT_STATE) after Launch: vent 5 s after
+ * the board applied it; a Landed refused or before Launch does nothing. */
+static void landed_case(void){
+ power_on();loop_ms(10000,500);launch();continuity_since=ticks;loop_ms(100000,500);
+ assert(!vent_hw&&g_vent.state==VENT_CD_COUNTING);
+ assert(thread_comm_apply_network_flight_state(VALVE_FLIGHT_STATE_LANDED,5000U)==TX_SUCCESS);
+ const unsigned long told=ticks;
+ loop_ms(VENT_AFTER_LANDED_MS,500);assert(!vent_hw&&!dump_hw);
+ loop_ms(1,500);assert(vent_hw&&dump_hw&&!pilot_hw&&!strcmp(order,"VDp")&&ticks==told+VENT_AFTER_LANDED_MS+1U);
+ assert(g_vent.state==VENT_CD_VENTED&&!thread_comm_get_abort());
+ /* Without Landed the same flight vents at 4 minutes. */
+ power_on();loop_ms(10000,500);launch();const unsigned long at=ticks;continuity_since=ticks;
+ /* The control loop sees the launch latch on its next pass (at + 1 ms). */
+ order_len=0;loop_ms(VENT_AFTER_LAUNCH_MS,500);assert(!vent_hw&&order_len==0);
+ loop_ms(1,500);assert(vent_hw&&dump_hw&&ticks==at+1U+VENT_AFTER_LAUNCH_MS);
 }
 
 /* Pre-Launch: no countdown; the existing heartbeat/continuity Abort applies. */
@@ -415,6 +506,7 @@ int main(int argc,char**argv){
  else if(!strcmp(argv[1],"owner"))owner_case();
  else if(!strcmp(argv[1],"reboot"))reboot_case();
  else if(!strcmp(argv[1],"prelaunch"))prelaunch_case();
+ else if(!strcmp(argv[1],"landed"))landed_case();
  else return 2;
  puts("ok");return 0;
 }
@@ -435,7 +527,8 @@ class VentCountdownTests(unittest.TestCase):
         (tmp / 'module.c').write_text(MODULE_HARNESS)
         cls.module = tmp / 'module'
         subprocess.run(CFLAGS + ['-I', str(ROOT / 'Core/Inc'), str(tmp / 'module.c'),
-                                 str(ROOT / 'Core/Src/vent_countdown.c'), '-o', str(cls.module)], check=True)
+                                 str(ROOT / 'Core/Src/vent_countdown.c'), str(ROOT / 'Core/Src/post_launch_vent_rule.c'),
+                                 '-o', str(cls.module)], check=True)
         latch = '\n'.join(l for l in (ROOT / 'Core/Src/board_abort_latch.c').read_text().splitlines()
                           if not l.startswith('#include'))
         shared = (ROOT / 'Core/Src/thread_comm.c').read_text()
@@ -452,6 +545,7 @@ class VentCountdownTests(unittest.TestCase):
         cls.owner = tmp / 'owner'
         subprocess.run(CFLAGS + ['-Wno-unused-function', '-I', str(tmp), '-I', str(ROOT / 'Core/Inc'),
                                  str(tmp / 'owner.c'), str(ROOT / 'Core/Src/vent_countdown.c'),
+                                 str(ROOT / 'Core/Src/post_launch_vent_rule.c'),
                                  '-o', str(cls.owner)], check=True)
 
     @classmethod
@@ -462,9 +556,14 @@ class VentCountdownTests(unittest.TestCase):
         result = subprocess.run([str(exe), name], capture_output=True, text=True, timeout=300)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_link_loss_vents_150_s_after_last_heartbeat(self): self.run_case(self.module, 'loss')
+    def test_flight_vents_at_4_minutes_not_60_or_150_s(self): self.run_case(self.module, 'flight')
+    def test_landed_vents_5_s_later_whichever_first(self): self.run_case(self.module, 'landed')
+    def test_landed_during_burn_waits_for_guard(self): self.run_case(self.module, 'landed_guard')
+    def test_landed_before_launch_ignored(self): self.run_case(self.module, 'landed_before_launch')
+    def test_landed_before_operator_command_ignored(self): self.run_case(self.module, 'landed_operator')
+    def test_late_link_loss_vents_150_s_after_last_heartbeat(self): self.run_case(self.module, 'loss')
     def test_heartbeat_return_cancels_and_second_loss_restarts(self): self.run_case(self.module, 'return')
-    def test_never_vents_within_burn_guard(self): self.run_case(self.module, 'guard')
+    def test_never_vents_within_4_minutes_without_landed(self): self.run_case(self.module, 'guard')
     def test_operator_valve_command_cancels(self): self.run_case(self.module, 'operator')
     def test_continuity_only_counts_down_with_heartbeat_present(self): self.run_case(self.module, 'continuity')
     def test_both_triggers_keep_one_deadline(self): self.run_case(self.module, 'both')
@@ -480,6 +579,7 @@ class VentCountdownTests(unittest.TestCase):
     def test_owner_effect_refused_during_pilot_and_after_abort(self): self.run_case(self.owner, 'owner')
     def test_owner_reboot_after_launch(self): self.run_case(self.owner, 'reboot')
     def test_owner_prelaunch_unchanged(self): self.run_case(self.owner, 'prelaunch')
+    def test_owner_network_landed_vents_5_s_later(self): self.run_case(self.owner, 'landed')
 
     def test_production_wiring(self):
         control = (ROOT / 'Core/Src/main_thread.c').read_text()
@@ -492,10 +592,18 @@ class VentCountdownTests(unittest.TestCase):
         safety = (ROOT / 'Core/Src/safety_thread.c').read_text()
         self.assertIn('board_launch_latch_is_set()', function(safety, 'safety_check_continuity'))
         self.assertIn('vent_countdown.c', (ROOT / 'CMakeLists.txt').read_text())
+        self.assertIn('post_launch_vent_rule.c', (ROOT / 'CMakeLists.txt').read_text())
         header = (ROOT / 'Core/Inc/vent_countdown.h').read_text()
-        self.assertIn('#define VENT_AFTER_LINK_LOSS_MS 150000U', header)
-        self.assertIn('#define VENT_BURN_GUARD_MS 60000U', header)
+        self.assertIn('#include "post_launch_vent_rule.h"', header)
         self.assertIn('#define VENT_LINK_LOSS_DETECT_MS 5000U', header)
+        rule = (ROOT / 'Core/Inc/post_launch_vent_rule.h').read_text()
+        self.assertIn('#define VENT_AFTER_LAUNCH_MS 240000U', rule)
+        self.assertIn('#define VENT_AFTER_LANDED_MS 5000U', rule)
+        self.assertIn('#define VENT_AFTER_LINK_LOSS_MS 150000U', rule)
+        self.assertIn('#define VENT_BURN_GUARD_MS 60000U', rule)
+        # Landed is the applied station flight state, fed to every step.
+        self.assertIn('VALVE_FLIGHT_STATE_LANDED', function(control, 'vent_landed_ms'))
+        self.assertIn('vent_landed_ms(now)', function(control, 'service_vent_countdown'))
         self.assertIn('#define SAFETY_HEARTBEAT_TIMEOUT_MS (10000ULL)', safety)
 
 

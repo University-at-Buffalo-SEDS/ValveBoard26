@@ -289,7 +289,7 @@ sequenceDiagram
 | Heartbeat abort | no GS heartbeat for 10 s before a confirmed Launch. Not in the overpressure main-valve window. At Startup/Idle, and before a first heartbeat, only with Vent or Dump closed or Pilot open | checked every 10 ms | `safety_thread.c` `safety_check_heartbeat`, `thread_comm.c` `link_loss_armed_locked` |
 | Late manual Pilot open | refused from boot or 1.5 s without a GS heartbeat until heartbeats arrived for 1 s; then refused when stamped no later than the newest of them. Not when stamped after an accepted Launch. Nothing else is refused | checked at admission | `thread_comm.c` `pilot_open_refused_locked` (`safety-abort-reporting.md`) |
 | Continuity abort | pin not `SET` for 4 consecutive samples → abort above Startup until a Launch is confirmed | 4 samples 10 ms apart: confirmed 30–40 ms after the break (`continuity_debounce.h`) | `safety_thread.c:83-102`, `thread_comm.c:835-843` |
-| Post-Launch auto-vent | link loss or a continuity break starts a countdown. The vent fires at max(start + 150 s, Launch + 60 s) | link loss is detected after 5 s | `vent_countdown.h:40-46` |
+| Post-Launch auto-vent | link loss or a continuity break starts a countdown. The vent fires 4 minutes after Launch (at least 150 s after the countdown start) or 5 s after the station's Landed, whichever comes first, never within 60 s of Launch | link loss is detected after 5 s | `post_launch_vent_rule.h`, `vent_countdown.h` |
 | Abort safe state | vent open, dump open, pilot off. Statuses every 500 ms | – | `main_thread.c:168-187,461-486` |
 
 The control latency from tank pressure crossing 850 psi to the relief command

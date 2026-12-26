@@ -44,8 +44,18 @@ launch continuity wire is broken (`Core/Inc/vent_countdown.h`):
 - Link loss is measured from the last GS heartbeat, continuity from the first
   sample of the break. A break counts only once 4 consecutive 10 ms samples
   agree (PB15 has a pull-down, so an open wire reads broken); the same
-  debounce gates the pre-Launch continuity abort. The vent comes at
-  max(start + 150 s, Launch + 60 s): never during the burn.
+  debounce gates the pre-Launch continuity abort. In flight the umbilical
+  continuity breaks at liftoff, so the countdown runs from then.
+- When it fires is a small portable module with plain inputs
+  (`Core/Inc/post_launch_vent_rule.h`, no HAL or RTOS, ready for the planned
+  CAN valve board): 4 minutes after Launch, or 5 s after the board is told the
+  vehicle has Landed, whichever comes first. Landed is the station's
+  `FLIGHT_STATE` Landed as this board applied it; a Landed told before Launch,
+  or before the last operator valve command, is ignored, and a Landed that is
+  withdrawn before the 5 s are up cancels its early vent. Never within 60 s of
+  Launch (a wrong Landed cannot vent during the burn), and never sooner than
+  150 s after the countdown started (its trigger or the last operator command),
+  except by Landed.
 - It is cancelled only when the heartbeat is present AND continuity is intact,
   or by an applied operator valve command (which also restarts a full countdown
   if a trigger persists). A trigger clearing while the other persists keeps
@@ -53,9 +63,11 @@ launch continuity wire is broken (`Core/Inc/vent_countdown.h`):
 - On expiry it drives the Abort safe state (Vent open, Dump open, Pilot off,
   same order and functions), under the shared state owner, without an Abort
   latch, and latches "vented".
-- TAMP backup registers 26/27 keep the Launch elapsed time (saturating at the
-  60 s guard) and the vented latch. A reset after the vent stays vented; a
-  reset before it holds closed and, with no heartbeat, vents 150 s after boot.
+- TAMP backup registers 26/27 keep the Launch elapsed time (saturating at 4
+  minutes) and the vented latch. A reset after the vent stays vented; a reset
+  before it holds closed and, with no heartbeat, vents at the later of 150 s
+  after boot and 4 minutes after Launch, or 5 s after a Landed told after the
+  reset.
 - It reports as a `WARNING`: `Valve Board auto-vent in N s: link lost [LN]`
   (K continuity broken, B both), `Valve Board auto-vented: ... [Vm]` and
   `Valve Board auto-vent cancelled [X0]`, on change and every 5 s while

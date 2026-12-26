@@ -1,6 +1,7 @@
 #ifndef VENT_COUNTDOWN_H
 #define VENT_COUNTDOWN_H
 #include <stdint.h>
+#include "post_launch_vent_rule.h"
 
 /* Post-Launch auto-vent. Pure decision logic: no RTOS, HAL or SDK calls. The
  * main control thread owns one instance and applies the vent through the
@@ -15,15 +16,17 @@
  *
  * Timing, all on the board's own monotonic clock:
  *  - Link lost: no GroundStation heartbeat for VENT_LINK_LOSS_DETECT_MS (5 s;
- *    the pre-Launch heartbeat abort waits 10 s). The countdown is measured
- *    from the LAST heartbeat, so the vent comes 150 s after the last
- *    heartbeat (detection itself happens 5 s in).
+ *    the pre-Launch heartbeat abort waits 10 s). The countdown starts at the
+ *    LAST heartbeat (detection itself happens 5 s in).
  *  - Continuity broken: from the first sample of a break the safety thread
  *    has confirmed (4 consecutive samples, continuity_debounce.h).
- *  - Expiry = max(start + VENT_AFTER_LINK_LOSS_MS, Launch + VENT_BURN_GUARD_MS).
- *    The guard covers the 10 s Launch delay, the 1.5 s pilot window and the
- *    burn with a wide margin, so the vent can never fire during the burn even
- *    if both triggers are present at Launch.
+ *  - When it fires is post_launch_vent_rule.h: 4 minutes after Launch (and at
+ *    least 150 s after the countdown start), or 5 s after the board was told
+ *    Landed, whichever comes first; never within 60 s of Launch, so the vent
+ *    can never fire during the burn. In flight the umbilical continuity breaks
+ *    at liftoff, so the countdown runs from then.
+ *  - Landed is the station's FLIGHT_STATE Landed, as this board applied it
+ *    (landed_ms: when the control thread first saw it).
  *  - Cancelled only when the heartbeat is present AND continuity is intact,
  *    or by an operator valve command. The deadline of a running countdown is
  *    fixed: a trigger clearing while the other persists keeps counting.
@@ -32,15 +35,15 @@
  *    from the command.
  *
  * Reset after Launch: the launch marker survives in TAMP backup registers and
- * so does a small vent marker (Launch elapsed seconds, saturating at the
- * guard, and the vented latch). A rebooted board treats boot as its last
- * heartbeat, so with no link it vents 150 s after boot; its burn guard
- * continues from the persisted elapsed time (a lower bound of the real one).
- * A vented board stays vented across a reset. */
+ * so does a small vent marker (Launch elapsed seconds, saturating at 4
+ * minutes, and the vented latch). A rebooted board treats boot as its last
+ * heartbeat, so with no link it vents at the later of 150 s after boot and 4
+ * minutes after Launch, counted from the persisted elapsed time (a lower
+ * bound of the real one). A Landed told after the reboot still vents 5 s
+ * later. A vented board stays vented across a reset. */
 #define VENT_LINK_LOSS_DETECT_MS 5000U
-#define VENT_AFTER_LINK_LOSS_MS 150000U
-#define VENT_BURN_GUARD_MS 60000U
-#define VENT_GUARD_S (VENT_BURN_GUARD_MS / 1000U)
+/* Persisted Launch elapsed time saturates here: later values change nothing. */
+#define VENT_ELAPSED_MAX_S (VENT_AFTER_LAUNCH_MS / 1000U)
 /* Report cadence while counting or vented; changes report at once. */
 #define VENT_REPORT_PERIOD_MS 5000U
 #define VENT_REPORT_MAX 80U
@@ -56,9 +59,9 @@ typedef struct {
     uint32_t elapsed_base_s; /* Launch elapsed seconds at base_ms. */
     uint64_t boot_ms;      /* Stands in for the first heartbeat. */
     uint64_t base_ms;
-    uint64_t guard_ms;     /* No vent before this. */
+    uint64_t start_ms;     /* Countdown start (trigger or operator command). */
     uint64_t operator_ms;  /* Last operator valve command, 0 none. */
-    uint64_t deadline_ms;
+    uint64_t deadline_ms;  /* When the vent is due, as of the last step. */
     uint64_t report_ms;    /* Last successful report. */
     uint64_t attempt_ms;   /* Last attempt. */
 } vent_countdown_t;
@@ -69,10 +72,12 @@ void vent_countdown_boot(vent_countdown_t *v, uint64_t now_ms, uint8_t launched,
                          uint32_t elapsed_s, uint8_t vented);
 /* heartbeat_ms: last GroundStation heartbeat, 0 none since boot.
  * continuity_since_ms: first sample of the current break, 0 intact.
+ * landed_ms: when the board was first told Landed (still Landed), 0 not. 
  * Returns 1 when the vent is due; the caller applies it and then calls
  * vent_countdown_vented (a refused effect is retried on the next step). */
 uint8_t vent_countdown_step(vent_countdown_t *v, uint64_t now_ms, uint8_t launched,
-                             uint64_t heartbeat_ms, uint64_t continuity_since_ms);
+                             uint64_t heartbeat_ms, uint64_t continuity_since_ms,
+                             uint64_t landed_ms);
 /* The vent effect was applied: latch VENTED. */
 void vent_countdown_vented(vent_countdown_t *v, uint64_t now_ms);
 /* An applied operator valve command: the operator has control. */
@@ -84,7 +89,7 @@ uint8_t vent_countdown_report_due(const vent_countdown_t *v, uint64_t now_ms);
 void vent_countdown_report_attempt(vent_countdown_t *v, uint64_t now_ms);
 void vent_countdown_report_sent(vent_countdown_t *v, uint64_t now_ms);
 uint32_t vent_countdown_remaining_ms(const vent_countdown_t *v, uint64_t now_ms);
-/* Launch elapsed seconds to persist, saturated at VENT_GUARD_S. */
+/* Launch elapsed seconds to persist, saturated at VENT_ELAPSED_MAX_S. */
 uint32_t vent_countdown_elapsed_s(const vent_countdown_t *v, uint64_t now_ms);
 /* "Valve Board auto-vent in 145 s: link lost [L145]"; codes L link, K
  * continuity, B both (value: remaining s), V vented (value: trigger mask),

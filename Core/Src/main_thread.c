@@ -625,11 +625,22 @@ static void vent_locked(void *context)
     main_thread_force_outputs_safe_off();
 }
 
+/* When this board first saw the station's Landed (post_launch_vent_rule.h);
+ * 0 while the flight state is anything else. */
+static uint64_t g_vent_landed_ms;
+
+static uint64_t vent_landed_ms(uint64_t now)
+{
+    if (thread_comm_get_flight_state() != VALVE_FLIGHT_STATE_LANDED) g_vent_landed_ms = 0U;
+    else if (g_vent_landed_ms == 0U) g_vent_landed_ms = now ? now : 1U;
+    return g_vent_landed_ms;
+}
+
 static void service_vent_countdown(void)
 {
     const uint64_t now = main_now_ms();
     if (vent_countdown_step(&g_vent, now, vent_launched(), thread_comm_get_groundstation_heartbeat_ms(),
-                            safety_launch_continuity_broken_since_ms()) &&
+                            safety_launch_continuity_broken_since_ms(), vent_landed_ms(now)) &&
         g_launch_sequence_active == 0U && thread_comm_post_launch_vent_effect(vent_locked, 0)) {
         vent_countdown_vented(&g_vent, now);
         vent_marker_sync(now);
