@@ -25,7 +25,7 @@ their arguments without formatting a console message. Station-bound reports
 and formatted buffers use the standard C formatting functions in both builds.
 
 CMake tracks SEDSNet `main` with an on-disk fallback when offline, and fetches
-SEDS LaunchCore 4.1.0 plus the store reserve (pinned commit `863a26a` on LaunchCore's `launchcore-persist-reserve` branch until it is released as 4.2.0); no dependency submodules are required.
+SEDS LaunchCore 4.1.0 plus the store reserve (pinned commit `3d24b6c` on LaunchCore's `launchcore-persist-reserve` branch until it is released as 4.2.0); no dependency submodules are required.
 LaunchCore packages factory, application, and `.seds` OTA images according to
 the BSP layout in `Bootloader/board_config.h`.
 The board keeps one bootloader (`LAUNCHCORE_BOOTLOADER_COPIES 0` in
