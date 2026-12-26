@@ -92,6 +92,7 @@ static int process_all_queues_timeout(unsigned n){assert(n==TELEMETRY_QUEUE_SERV
 static void telemetry_report_safety_abort(void){}
 static void telemetry_push_abort_status(void){}
 static void telemetry_report_boot_info(void){}
+static void telemetry_pad_compact_poll(void){}
 static void launch_network_service(void){}
 static unsigned tx_thread_sleep(unsigned ticks){
  assert(ticks==1&&!mock_irq&&!in_isr); /* actualNETsleep allows readyMAIN6 whileNET5 blocked */

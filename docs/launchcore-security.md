@@ -1,11 +1,13 @@
 # LaunchCore 3.0 security model
 
-ValveBoard26 runs the SEDS LaunchCore 3.0 security model (LaunchCore
-4.1.0, `ae6c7b2`, pinned in `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519
-signature on every application image it installs or boots, and trusts only
-the team signing key. LaunchCore's own documents describe the model in full:
-`docs/security_model.md`, `docs/key_management.md`, `docs/provisioning.md`
-and `docs/migration.md` in the pinned checkout
+ValveBoard26 runs the SEDS LaunchCore 3.0 security model (LaunchCore 4.1.0
+plus the store reserve, `863a26a` on LaunchCore's `launchcore-persist-reserve`
+branch until it is released as 4.2.0, pinned in
+`cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519 signature on
+every application image it installs or boots, and trusts only the team signing
+key. LaunchCore's own documents describe the model in full:
+`docs/security_model.md`, `docs/key_management.md`, `docs/provisioning.md` and
+`docs/migration.md` in the pinned checkout
 (`build/<subdir>/_deps/sedslaunchcore-src/`).
 
 ## What the bootloader checks
@@ -156,6 +158,32 @@ bootloader reaches a board through a wired factory flash only; the delta OTA
 carries application images. Release sizes with 4.1.0: signing bootloader
 24,908 B of 32,768 (7,860 B spare; 4.0.0: 24,556 B), application 456,596 B of
 458,240 (1,644 B free, on dev `73bb60a` with the post-Launch vent rule).
+
+## Store compaction on the pad
+
+A store write that finds the active 2 KiB bank full compacts first: it erases
+the other bank (a 2 KiB page) and copies the live records there, and the
+erase stalls code fetches. Before this, that could happen on any write,
+including the flight-state writes at and after Launch. Now, on the first
+telemetry-loop pass that sees the network FLIGHT_STATE Fill or Armed, the
+telemetry thread (where the flight state is persisted) calls
+`pad_compact_on_state()` (`Core/Src/pad_compact.c`), which calls
+`persistent_store_try_reserve()` and so LaunchCore's
+`launchcore_persist_reserve_strict()`: when fewer than
+`PAD_COMPACT_BUDGET_BYTES` are free it compacts there, on the pad. The budget
+is twice the store writes possible from Fill on (eight flight-state changes,
+the recovery floor and boot generation; 656 B), so none of them compacts
+in flight. It runs once per entry into Fill or Armed, only on the telemetry
+thread, and does not wait for the store: when another owner holds it, it
+tries again on the next pass while the state lasts. A failure is counted
+(`g_pad_compact_failures`, `g_pad_compact_status`) and sent as an error log
+message; it changes nothing else: no launch, valve or abort path waits on it,
+and store readiness is not touched. The compaction is the journaled one every
+write uses (commit word last), so a power cut in it is undone by the boot
+repair. `tests/test_pad_compact.py` runs the real module on the pinned
+LaunchCore store with the Valve Board's geometry: the flight's writes erase on a
+nearly full store without the reserve and erase nothing after it. Release
+application with it: 457,580 B of 458,240 (660 B free).
 
 ## Hardware checks before flight (HITL)
 

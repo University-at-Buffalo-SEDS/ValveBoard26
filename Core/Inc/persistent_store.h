@@ -20,3 +20,8 @@ bool persistent_store_completed_boundary_ready(void);
 /* Receiver contention is explicit BUSY, never IO success or readiness fault. */
 bool persistent_store_try_enter(bool*busy);
 launchcore_persist_status_t persistent_store_try_set(uint32_t key,const void*value,size_t size,bool*busy);
+/* Pad compaction (pad_compact.c): compacts when fewer than min_free bytes are
+ * free (launchcore_persist_reserve_strict), without waiting for the store.
+ * Store readiness and bootstrap state are not changed by its result;
+ * *free_after is the free room afterwards, 0 when unknown. */
+launchcore_persist_status_t persistent_store_try_reserve(uint32_t min_free,bool*compacted,uint32_t*free_after,bool*busy);

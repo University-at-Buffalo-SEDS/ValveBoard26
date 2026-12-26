@@ -98,6 +98,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     "$<$<BOOL:${ENABLE_TELEMETRY}>:${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/board_crc32.c>"
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/telemetry_event_clock.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/flight_state_cache.c
+    ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/pad_compact.c
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/persistent_store.c
     "$<$<BOOL:${ENABLE_TELEMETRY}>:${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/telemetry_hooks.c>"
     ${CMAKE_CURRENT_SOURCE_DIR}/Core/Src/thread_comm.c

@@ -211,6 +211,18 @@ launchcore_persist_status_t persistent_store_try_set(uint32_t key,const void*val
  return set_owned(key,value,size);
 }
 
+launchcore_persist_status_t persistent_store_try_reserve(uint32_t min_free,bool*compacted,uint32_t*free_after,bool*busy){
+ if(compacted)*compacted=false;
+ if(free_after)*free_after=0U;
+ if(!persistent_store_try_enter(busy))return LAUNCHCORE_PERSIST_STORAGE_ERROR;
+ launchcore_persist_strict_info_t info;
+ launchcore_persist_status_t status=launchcore_persist_reserve_strict(min_free,compacted,&info);
+ launchcore_persist_space_t space;
+ if(free_after&&launchcore_persist_space_strict(&space,&info)==LAUNCHCORE_PERSIST_OK)*free_after=space.free;
+ /* Unlike result(): a reserve failure is reported by pad_compact.c only. */
+ if(!persistent_store_leave()&&status==LAUNCHCORE_PERSIST_OK)status=LAUNCHCORE_PERSIST_STORAGE_ERROR;
+ return status;
+}
 bool persistent_store_recovery_ready(void){return !metadata_load_bool(&storage_faulted)&&(metadata_load_bool(&controls_ready)||(metadata_load_bool(&bootstrap_hold)&&metadata_load_bool(&recovery_metadata_ready)));}
 
 void persistent_store_note_failure(void) { transient_fault();++g_persistent_store_errors; }
