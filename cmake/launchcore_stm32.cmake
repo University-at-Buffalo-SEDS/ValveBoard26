@@ -21,7 +21,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag 3d24b6c6e676ea62d7245bd83a6cf43352b305e4)
+set(_launchcore_tag 543945e794f554992fa5fc14d618431e30c3a11c)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -29,7 +29,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 3d24b6c6e676ea62d7245bd83a6cf43352b305e4
+    GIT_TAG 543945e794f554992fa5fc14d618431e30c3a11c
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )
@@ -182,7 +182,7 @@ list(TRANSFORM _launchcore_core_sources
      PREPEND "${sedslaunchcore_SOURCE_DIR}/bootloader/src/")
 
 # The bootloader's thermal protection needs LaunchCore's STM32G4 driver
-# (added in LaunchCore 3.4.0; the pin is 4.1.0).
+# (added in LaunchCore 3.4.0; the pin is 4.2.0).
 set(_launchcore_g4_thermal_source
     "${sedslaunchcore_SOURCE_DIR}/bootloader/drivers/stm32g4/stm32g4_thermal.c")
 if(NOT EXISTS "${_launchcore_g4_thermal_source}")
