@@ -194,6 +194,19 @@ set(SEDSNET_ZSTD_LTO ON CACHE BOOL
     "Compile SEDSnet's zstd for link-time optimisation" FORCE)
 if(ENABLE_TELEMETRY)
     include(cmake/sedsnet_fetch.cmake)
+    # Transmit compression is off (telemetry.c), so SEDSnet's ZSTD_compress
+    # call goes to a stub and the zstd compressor (about 28 KB) drops out.
+    # See Core/Src/zstd_compress_off.c. The link fails if any compressor
+    # symbol is still in the ELF (cmake/check_no_zstd_compressor.py).
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE
+        ${CMAKE_SOURCE_DIR}/Core/Src/zstd_compress_off.c)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--wrap=ZSTD_compress)
+    string(REGEX REPLACE "objcopy$" "nm" _vb_nm "${CMAKE_OBJCOPY}")
+    add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
+        COMMAND "${Python3_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/cmake/check_no_zstd_compressor.py"
+                "${_vb_nm}" $<TARGET_FILE:${CMAKE_PROJECT_NAME}>
+        VERBATIM)
 endif()
 
 # Option defaults to ON

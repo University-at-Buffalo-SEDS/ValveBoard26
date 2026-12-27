@@ -1420,7 +1420,8 @@ static SedsResult init_telemetry_router_locked(void)
    * 3.8 KiB context on the calling stack and then mallocs a workspace of at
    * least 18.9 KiB from the newlib heap, which here has 1,232 B free, so
    * every attempt failed after spending ~4.5 KiB of the router thread's stack
-   * and the payload went out uncompressed anyway. */
+   * and the payload went out uncompressed anyway. The application link also
+   * sends SEDSnet's ZSTD_compress call to a stub (zstd_compress_off.c). */
   SedsRuntimeTuningConfig tuning;
   result = seds_get_runtime_tuning_config(&tuning);
   if (result != SEDS_OK) return result;
