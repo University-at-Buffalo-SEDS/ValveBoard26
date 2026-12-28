@@ -1437,6 +1437,8 @@ static SedsResult init_telemetry_router_locked(void)
   result = seds_get_runtime_tuning_config(&tuning);
   if (result != SEDS_OK) return result;
   tuning.payload_compress_threshold = SIZE_MAX;
+  /* SEDSnet 11 delta batching off: frames never wait for a batch. */
+  tuning.batch_max_delay_ms = 0U;
   result = seds_set_runtime_tuning_config(&tuning);
   if (result != SEDS_OK) return result;
 
