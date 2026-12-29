@@ -37,6 +37,9 @@ static void reset_all(uint64_t at){
  assert(board_recovery_begin_prepare(0,e)==0);assert(board_recovery_apply_safe(0,e,&s)==-14);
  board_recovery_execute_owned();assert(!thread_comm_get_abort()&&epoch()==e+1);floor_ms=at;
 }
+static unsigned completions;
+static bool owner_complete(uint64_t g,uint32_t o,uint32_t n,uint8_t d,uint64_t i,uint64_t src){(void)g;(void)o;(void)n;(void)d;(void)i;(void)src;completions++;return true;}
+static uint8_t owner_stop(void){return 1;}
 #define T(n) (UINT64_C(1767225600000)+(n)*1000U) /* network UTC ms */
 int main(int argc,char**argv){
  assert(argc==2);TX_BYTE_POOL pool={0};assert(thread_comm_init(&pool)==0);
@@ -102,6 +105,45 @@ int main(int argc,char**argv){
   deliver(BARE,0U);assert(stops==before+3&&epoch()==e+3);
   return 0;
  }
+ if(!strcmp(c,"storage-barrier")){
+  /* A reset's storage barrier is taken before begin_prepare sets pending:
+   * a same-stamp copy from there on still beats the reset. */
+  stopped=1;assert(board_recovery_bind_bootstrap_owner(owner_complete,owner_stop));
+  assert(board_recovery_prepare_storage_only(e0+1)==0);
+  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==2);
+  assert(board_recovery_begin_prepare(0,e0+1)==-10);
+  /* A held (unverified) store alone also lets every copy act in full. */
+  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==3); /* matched again */
+  bootstrap_hold=true;deliver(MARKED,T(1));assert(epoch()==e0+3&&stops==4);
+  return 0;
+ }
+ if(!strcmp(c,"after-query")){
+  /* An answered recovery QUERY of this epoch: a reset may follow, so a copy
+   * acts in full and that reset goes stale. */
+  board_recovery_note_query(e0+1);
+  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==2);
+  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==3); /* re-recorded */
+  board_recovery_note_query(e0+1);                      /* old epoch: no effect */
+  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==4);
+  return 0;
+ }
+ if(!strcmp(c,"completed-before-boundary")){
+  /* Owner completed, storage boundary not yet published: a late copy of the
+   * press is retired, a newer press still acts. */
+  stopped=1;assert(board_recovery_bind_bootstrap_owner(owner_complete,owner_stop));
+  BoardRecoverySnapshot s;
+  board_recovery_note_query(e0+1);
+  assert(board_recovery_prepare_storage_only(e0+1)==0);bootstrap_hold=true;
+  assert(board_recovery_begin_prepare(0,e0+1)==0);
+  assert(board_recovery_bind_bootstrap_request(1U,e0+1,0,7U,network_stamp_key(0,T(5))));
+  assert(board_recovery_apply_safe(0,e0+1,&s)==-14);
+  board_recovery_execute_owned();assert(!thread_comm_get_abort()&&epoch()==e0+2&&completions==1);
+  unsigned before=stops;
+  deliver(MARKED,T(1));deliver(TEXT,T(4));
+  assert(!thread_comm_get_abort()&&epoch()==e0+2&&stops==before);
+  deliver(TEXT,T(6));assert(thread_comm_get_abort()&&epoch()==e0+3&&stops==before+1);
+  return 0;
+ }
  if(!strcmp(c,"automatic")){
   assert(AUTOMATIC_ABORT==0&&epoch()==e0+1&&stops==1);
   reset_all(T(10));uint32_t e=epoch();
@@ -129,15 +171,25 @@ class RedeliveredManualAbortTests(unittest.TestCase):
   assert stub in code
   # Completed-floor model of board_recovery_floor.c: pending never retires.
   code=code.replace(stub,'static uint64_t floor_ms;\nuint8_t board_recovery_manual_time_retired(uint64_t source){return source&&source!=UINT64_MAX&&floor_ms&&source<network_stamp_key(0,floor_ms);}')
+  hold='bool persistent_store_bootstrap_pending(void){return false;}'
+  assert hold in code
+  code=code.replace(hold,'static bool bootstrap_hold;\nbool persistent_store_bootstrap_pending(void){return bootstrap_hold;}')
   code='#include "network_stamp.h"\n'+code.replace('PRODUCTION',(ROOT/'Core/Src/thread_comm.c').read_text())
+  if 'void board_recovery_note_query(' not in code:
+   code+='\nvoid board_recovery_note_query(uint32_t e){(void)e;} /* source without the QUERY hook */\n'
   main=MAIN.replace('ACTUAL_RECEIVER',function((ROOT/'Core/Src/telemetry.c').read_text(),'Abort_handler'))
   for k,v in board_text().items():main=main.replace(k,v)
   code+='unsigned long tx_time_get(void){return 100;}\n'+main
   with tempfile.TemporaryDirectory(prefix='redelivered-abort-')as tmp:
    p=Path(tmp);(p/'tx_api.h').write_text(tx);(p/'test.c').write_text(code);binary=p/'test'
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(p),'-I'+str(ROOT/'Core/Inc'),str(p/'test.c'),'-o',str(binary)],check=True)
-   for case in ['same-stamp','new-press','beats-recovery','untimed-same-stamp','untimed-late-after-reset','automatic']:
+   for case in ['same-stamp','new-press','beats-recovery','untimed-same-stamp','untimed-late-after-reset','storage-barrier','after-query','completed-before-boundary','automatic']:
     with self.subTest(case=case):
      r=subprocess.run([str(binary),case],capture_output=True,text=True)
      self.assertEqual(r.returncode,0,r.stderr[-2000:])
+  with self.subTest(case='query-hook'):
+   # The answered QUERY reaches the owner from the transport's QUERY branch.
+   transport=(ROOT/'Core/Src/board_recovery_transport.c').read_text()
+   query=transport[transport.index('if(request.operation==BOARD_RECOVERY_QUERY)'):transport.index('board_bootstrap_storage_stage_first_leg(&request')]
+   self.assertIn('board_recovery_note_query(snapshot.abort_epoch);',query)
 if __name__=='__main__':unittest.main()

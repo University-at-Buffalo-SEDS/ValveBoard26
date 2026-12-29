@@ -45,6 +45,10 @@ static uint8_t g_recovery_pending;
  * Computer's fc_recovery_owner.c): it re-asserts the stop, nothing else. */
 static uint64_t g_manual_latch_source;
 static uint32_t g_manual_latch_epoch;
+/* Reset request stamp of the last recovery this owner completed. A manual
+ * press stamped before it is retired from the owner's completion on, before
+ * the completed storage boundary lets the recovery floor retire it. */
+static uint64_t g_recovery_retire_below;
 /* State-owner publication lease. First diagnostic is never the retry queue. */
 volatile safety_abort_diagnostic_t g_safety_first_abort;
 static thread_comm_safety_report_t g_safety_report;
@@ -848,15 +852,19 @@ uint8_t thread_comm_request_heartbeat_abort(void)
  * already latched. Periodic setters and automatic repeats do not. A copy of
  * the press that latched this epoch (same original stamp, re-delivered) only
  * re-asserts the stop while no recovery is pending; during a pending recovery
- * it still starts a new epoch, so an ABORT always beats a recovery. A source
- * of 0 (no stamp) always acts in full. */
+ * it still starts a new epoch, so an ABORT always beats a recovery. A recovery
+ * counts as pending from its storage barrier (board_recovery_prepare_storage_only)
+ * and from an answered recovery QUERY of this epoch (board_recovery_note_query)
+ * on: both forget the latching stamp. A source of 0 (no stamp) always acts in full. */
 UINT thread_comm_request_manual_abort_original_utc(uint64_t source)
 {
     if (g_thread_comm_initialized == 0U) return TX_MUTEX_ERROR;
     UINT status = tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER);
     if (status != TX_SUCCESS) return status;
-    const uint8_t retired = board_recovery_manual_time_retired(source);
+    const uint8_t retired = board_recovery_manual_time_retired(source) ||
+        (source != 0U && source != UINT64_MAX && source < g_recovery_retire_below);
     if (!retired && source != 0U && source != UINT64_MAX && g_thread_comm_abort != 0U && g_recovery_pending == 0U &&
+        !persistent_store_bootstrap_pending() &&
         source == g_manual_latch_source && g_manual_latch_epoch == g_thread_comm_recovery_epoch) {
         if (g_manual_stop_apply) g_manual_stop_apply();
     } else if (!retired) {
@@ -1485,6 +1493,8 @@ static void service_board_recovery(bool explicit_fresh_owner)
                 if(persistent_store_bootstrap_pending()) {
                     completed=g_bootstrap_binding;finish_callback=g_bootstrap_complete;
                     g_bootstrap_finalizing=1U;g_bootstrap_binding.valid=0U;
+                    if (completed.source != UINT64_MAX && completed.source > g_recovery_retire_below)
+                        g_recovery_retire_below = completed.source;
                 }
                 g_recovery_completed_epoch = g_thread_comm_recovery_epoch;
                 launch_revoke_locked();g_thread_comm_recovery_epoch++;
@@ -1584,7 +1594,7 @@ int32_t board_recovery_prepare_storage_only(uint32_t epoch) {
  int32_t result=-10;
  if(!g_command_admission_fault&&!g_bootstrap_finalizing&&!g_recovery_pending&&epoch==g_thread_comm_recovery_epoch&&g_bootstrap_stop&&g_recovery_read_outputs) {
   if(live_launch)launch_revoke_locked();
-  g_thread_comm_abort=1U;
+  g_thread_comm_abort=1U;g_manual_latch_source=0U; /* a copy from here on beats this reset */
   if(board_abort_latch_prepare_recovery()&&g_bootstrap_stop()) {
    thread_comm_msg_t discarded;
    for(uint32_t n=0;n<THREAD_COMM_QUEUE_DEPTH;n++)if(thread_comm_receive(&discarded,TX_NO_WAIT)!=TX_SUCCESS)break;
@@ -1593,6 +1603,13 @@ int32_t board_recovery_prepare_storage_only(uint32_t epoch) {
   } else result=-9;
  }
  bool released=bootstrap_state_release();return released?result:-14;
+}
+/* A recovery QUERY of this abort epoch was answered: a reset may follow, so a
+ * re-delivered copy of the latching press acts in full from now on. */
+void board_recovery_note_query(uint32_t abort_epoch) {
+ if(!g_thread_comm_initialized||tx_mutex_get(&g_thread_comm_state_mutex,TX_WAIT_FOREVER)!=TX_SUCCESS)return;
+ if(abort_epoch==g_thread_comm_recovery_epoch)g_manual_latch_source=0U;
+ (void)tx_mutex_put(&g_thread_comm_state_mutex);
 }
 bool board_recovery_bind_bootstrap_request(uint64_t generation,uint32_t epoch,uint8_t desired,uint64_t issuer,uint64_t source) {
  if(!generation||generation==UINT64_MAX||!issuer||!source||source==UINT64_MAX||desired>BOARD_RECOVERY_MAX_STATE||!epoch||epoch==UINT32_MAX)return false;

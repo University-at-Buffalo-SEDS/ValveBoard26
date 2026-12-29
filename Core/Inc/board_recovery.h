@@ -28,6 +28,8 @@ typedef struct {
 } BoardRecoverySnapshot;
 /* SEDS_OK (0) or negative SedsResult. Snapshot must be a serialized actual readback. */
 int32_t board_recovery_snapshot(BoardRecoverySnapshot *out);
+/* An answered recovery QUERY of this abort epoch (thread_comm.c). */
+void board_recovery_note_query(uint32_t abort_epoch);
 /* Manual operator request only. Allowed desired_state: Startup(0), Idle(1), or
  * through RESYNC the station phase Fill(2) or Armed(6). A RESYNC target never
  * writes an output; outputs must already read safe. A latched overpressure
