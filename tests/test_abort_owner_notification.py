@@ -45,6 +45,8 @@ static void recover_then_launch(void){
  assert(board_launch_latch_is_set());recoveries++;
 }
 static UINT paused_manual_abort(void){UINT result=thread_comm_request_manual_abort();assert(result==TX_SUCCESS);recover_then_launch();return result;}
+/* The untimed receiver path passes its header stamp key (0 below the UTC floor). */
+static UINT paused_manual_abort_utc(uint64_t source){UINT result=thread_comm_request_manual_abort_original_utc(source);assert(result==TX_SUCCESS);recover_then_launch();return result;}
 typedef int SedsResult;
 #define SEDS_IO -9
 #define SEDS_OK 0
@@ -63,9 +65,11 @@ static bool board_recovery_manual_stop_source_allowed(void*r,const SedsPacketVie
 static int32_t seds_pkt_get_u8(const SedsPacketView*p,uint8_t*out,size_t n){assert(n==1);*out=p->payload[0];return 1;}
 static int telemetry_broadcast_abort(const char*reason){assert(!strcmp(reason,"Valve board abort command"));return 0;}
 #define thread_comm_request_manual_abort paused_manual_abort
+#define thread_comm_request_manual_abort_original_utc paused_manual_abort_utc
 ACTUAL_MANUAL
 ACTUAL_TYPED
 #undef thread_comm_request_manual_abort
+#undef thread_comm_request_manual_abort_original_utc
 #define Continuity_GPIO_Port 0
 #define Continuity_Pin 0
 static unsigned HAL_GPIO_ReadPin(unsigned port,unsigned pin){(void)port;(void)pin;return 1;}

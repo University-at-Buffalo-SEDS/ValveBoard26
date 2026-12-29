@@ -45,7 +45,7 @@ static uint8_t board_recovery_floor_active(void){return cutoff!=0;}
 static bool board_recovery_request_fresh(void*r,uint64_t s){assert(r);return s&&s!=UINT64_MAX&&(now_utc>=s?now_utc-s<=15000U:s-now_utc<=1000U);}
 static uint8_t board_recovery_manual_stop_source_allowed(void*r,const SedsPacketView*p){(void)r;(void)p;return 0;}
 static UINT thread_comm_request_manual_abort_original_utc(uint64_t t){(void)t;thread_comm_latch_abort_locked(1,0);return 0;}
-static UINT thread_comm_request_manual_abort(void){thread_comm_latch_abort_locked(1,0);return 0;}
+static __attribute__((unused)) UINT thread_comm_request_manual_abort(void){thread_comm_latch_abort_locked(1,0);return 0;}
 static inline int telemetry_router_enter(void){return 1;}
 static inline int telemetry_router_leave(void){return 1;}
 @@ENUM@@

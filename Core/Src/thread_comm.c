@@ -39,6 +39,12 @@ static bool command_state_release(void) {
 static uint8_t g_thread_comm_abort = 0U;
 static uint32_t g_thread_comm_recovery_epoch = 1U;
 static uint8_t g_recovery_pending;
+/* Original stamp of the manual Stop that latched the current Abort epoch (0
+ * none) and that epoch. A copy of that same press re-delivered while its latch
+ * holds and no recovery is pending is acknowledged only (as in the Flight
+ * Computer's fc_recovery_owner.c): it re-asserts the stop, nothing else. */
+static uint64_t g_manual_latch_source;
+static uint32_t g_manual_latch_epoch;
 /* State-owner publication lease. First diagnostic is never the retry queue. */
 volatile safety_abort_diagnostic_t g_safety_first_abort;
 static thread_comm_safety_report_t g_safety_report;
@@ -181,6 +187,7 @@ static void thread_comm_latch_abort_locked(uint8_t new_manual_intent, uint8_t ca
     if (new_owner && g_thread_comm_recovery_epoch != 0U) {
         g_thread_comm_recovery_epoch++;
     }
+    if (new_owner) g_manual_latch_source = 0U;
     g_recovery_pending = 0U;
     if (new_owner) {
         g_safety_report.reason = 0U;
@@ -837,17 +844,26 @@ uint8_t thread_comm_request_heartbeat_abort(void)
     return claimed;
 }
 
-/* Every newly delivered manual intent invalidates an older query/ticket, even
- * if abort is already latched. Periodic setters and automatic repeats do not. */
+/* Every new manual press invalidates an older query/ticket, even if abort is
+ * already latched. Periodic setters and automatic repeats do not. A copy of
+ * the press that latched this epoch (same original stamp, re-delivered) only
+ * re-asserts the stop while no recovery is pending; during a pending recovery
+ * it still starts a new epoch, so an ABORT always beats a recovery. A source
+ * of 0 (no stamp) always acts in full. */
 UINT thread_comm_request_manual_abort_original_utc(uint64_t source)
 {
     if (g_thread_comm_initialized == 0U) return TX_MUTEX_ERROR;
     UINT status = tx_mutex_get(&g_thread_comm_state_mutex, TX_WAIT_FOREVER);
     if (status != TX_SUCCESS) return status;
     const uint8_t retired = board_recovery_manual_time_retired(source);
-    if (!retired) {
+    if (!retired && source != 0U && source != UINT64_MAX && g_thread_comm_abort != 0U && g_recovery_pending == 0U &&
+        source == g_manual_latch_source && g_manual_latch_epoch == g_thread_comm_recovery_epoch) {
+        if (g_manual_stop_apply) g_manual_stop_apply();
+    } else if (!retired) {
         /* Existing epoch/latch retirement precedes every physical effect. */
         thread_comm_latch_abort_locked(1U, LX_ABORT_OPERATOR);
+        g_manual_latch_source = source;
+        g_manual_latch_epoch = g_thread_comm_recovery_epoch;
         if (g_manual_stop_apply) g_manual_stop_apply();
     }
     status = tx_mutex_put(&g_thread_comm_state_mutex);
