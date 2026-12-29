@@ -47,7 +47,8 @@ static uint64_t g_manual_latch_source;
 static uint32_t g_manual_latch_epoch;
 /* Reset request stamp of the last recovery this owner completed. A manual
  * press stamped before it is retired from the owner's completion on, before
- * the completed storage boundary lets the recovery floor retire it. */
+ * the completed storage boundary lets the recovery floor retire it. Cleared
+ * when that recovery's finalization fails (board_recovery_bootstrap_retain_stop). */
 static uint64_t g_recovery_retire_below;
 /* State-owner publication lease. First diagnostic is never the retry queue. */
 volatile safety_abort_diagnostic_t g_safety_first_abort;
@@ -853,9 +854,10 @@ uint8_t thread_comm_request_heartbeat_abort(void)
  * the press that latched this epoch (same original stamp, re-delivered) only
  * re-asserts the stop while no recovery is pending; during a pending recovery
  * it still starts a new epoch, so an ABORT always beats a recovery. A recovery
- * counts as pending from its storage barrier (board_recovery_prepare_storage_only)
- * and from an answered recovery QUERY of this epoch (board_recovery_note_query)
- * on: both forget the latching stamp. A source of 0 (no stamp) always acts in full. */
+ * counts as pending from the moment a reset command of this epoch is staged
+ * (board_recovery_stage_storage_hold) and from its storage barrier
+ * (board_recovery_prepare_storage_only) on: both forget the latching stamp. A
+ * routine recovery QUERY does not. A source of 0 (no stamp) always acts in full. */
 UINT thread_comm_request_manual_abort_original_utc(uint64_t source)
 {
     if (g_thread_comm_initialized == 0U) return TX_MUTEX_ERROR;
@@ -1545,6 +1547,7 @@ int32_t board_recovery_stage_storage_hold(uint32_t expected_epoch) {
  if(g_completed_retirement_fault)result=-9;
  else if(expected_epoch==g_thread_comm_recovery_epoch&&(!launch_retained_for_recovery_locked()||board_recovery_stop_launch)) {
   persistent_store_hold_bootstrap();result=0;
+  g_manual_latch_source=0U; /* a reset is under way: a copy from here on beats it */
  }
  return command_state_release()?result:-9;
 }
@@ -1576,6 +1579,7 @@ int32_t board_recovery_stage_completed_hold(uint32_t epoch,uint64_t source,uint6
    * hold prevents any new Launch until the existing durable recovery finishes.
    * A release/storage fault keeps controls inhibited; no rollback/replay. */
   persistent_store_hold_bootstrap();launch_revoke_locked();result=0;
+  g_manual_latch_source=0U;
  }
  if(!command_state_release()){g_completed_retirement_fault=1U;return -9;}
  return result;
@@ -1603,13 +1607,6 @@ int32_t board_recovery_prepare_storage_only(uint32_t epoch) {
   } else result=-9;
  }
  bool released=bootstrap_state_release();return released?result:-14;
-}
-/* A recovery QUERY of this abort epoch was answered: a reset may follow, so a
- * re-delivered copy of the latching press acts in full from now on. */
-void board_recovery_note_query(uint32_t abort_epoch) {
- if(!g_thread_comm_initialized||tx_mutex_get(&g_thread_comm_state_mutex,TX_WAIT_FOREVER)!=TX_SUCCESS)return;
- if(abort_epoch==g_thread_comm_recovery_epoch)g_manual_latch_source=0U;
- (void)tx_mutex_put(&g_thread_comm_state_mutex);
 }
 bool board_recovery_bind_bootstrap_request(uint64_t generation,uint32_t epoch,uint8_t desired,uint64_t issuer,uint64_t source) {
  if(!generation||generation==UINT64_MAX||!issuer||!source||source==UINT64_MAX||desired>BOARD_RECOVERY_MAX_STATE||!epoch||epoch==UINT32_MAX)return false;
@@ -1639,6 +1636,9 @@ bool board_recovery_bootstrap_publish_complete(uint32_t old_epoch,uint32_t new_e
 }
 void board_recovery_bootstrap_retain_stop(void) {
  if(!g_thread_comm_initialized||tx_mutex_get(&g_thread_comm_state_mutex,TX_WAIT_FOREVER)!=TX_SUCCESS){g_command_admission_fault=1U;return;}
+ /* The recovery did not finish: its request stamp must not retire a manual
+  * Stop (only a completed boundary may, through the recovery floor). */
+ g_recovery_retire_below=0U;
  /* An old job's terminal cleanup is not a fresh manual Stop. */
  if(launch_retained_for_recovery_locked()){(void)command_state_release();return;}
  persistent_store_hold_bootstrap();

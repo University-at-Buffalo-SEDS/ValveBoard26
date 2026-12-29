@@ -37,8 +37,8 @@ static void reset_all(uint64_t at){
  assert(board_recovery_begin_prepare(0,e)==0);assert(board_recovery_apply_safe(0,e,&s)==-14);
  board_recovery_execute_owned();assert(!thread_comm_get_abort()&&epoch()==e+1);floor_ms=at;
 }
-static unsigned completions;
-static bool owner_complete(uint64_t g,uint32_t o,uint32_t n,uint8_t d,uint64_t i,uint64_t src){(void)g;(void)o;(void)n;(void)d;(void)i;(void)src;completions++;return true;}
+static unsigned completions;static bool complete_fails;
+static bool owner_complete(uint64_t g,uint32_t o,uint32_t n,uint8_t d,uint64_t i,uint64_t src){(void)g;(void)o;(void)n;(void)d;(void)i;(void)src;completions++;return !complete_fails;}
 static uint8_t owner_stop(void){return 1;}
 #define T(n) (UINT64_C(1767225600000)+(n)*1000U) /* network UTC ms */
 int main(int argc,char**argv){
@@ -117,14 +117,41 @@ int main(int argc,char**argv){
   bootstrap_hold=true;deliver(MARKED,T(1));assert(epoch()==e0+3&&stops==4);
   return 0;
  }
- if(!strcmp(c,"after-query")){
-  /* An answered recovery QUERY of this epoch: a reset may follow, so a copy
-   * acts in full and that reset goes stale. */
-  board_recovery_note_query(e0+1);
-  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==2);
-  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==3); /* re-recorded */
-  board_recovery_note_query(e0+1);                      /* old epoch: no effect */
-  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==4);
+ if(!strcmp(c,"routine-query")){
+  /* The GS polls QUERY every 2 s (250 ms after an Abort): routine reads do
+   * not end the latch, a same-stamp copy after several stays ack-only. */
+  for(int i=0;i<8;i++){ROUTINE_QUERY(e0+1);BoardRecoverySnapshot s;assert(board_recovery_snapshot(&s)==0&&s.abort_epoch==e0+1);}
+  g_safety_report.reason=7U;
+  deliver(MARKED,T(1));assert(epoch()==e0+1&&stops==2&&g_safety_report.reason==7U);
+  ROUTINE_QUERY(e0+1);deliver(TEXT,T(1));assert(epoch()==e0+1&&stops==3);
+  return 0;
+ }
+ if(!strcmp(c,"staged-reset")){
+  /* Between a QUERY and the reset command a copy only re-asserts the stop;
+   * once the reset command is staged a copy acts in full and the reset goes
+   * stale. (The harness store hold is a no-op, so this checks the latch.) */
+  stopped=1;assert(board_recovery_bind_bootstrap_owner(owner_complete,owner_stop));
+  ROUTINE_QUERY(e0+1);deliver(MARKED,T(1));assert(epoch()==e0+1&&stops==2);
+  assert(board_recovery_stage_storage_hold(e0+1)==0);
+  deliver(MARKED,T(1));assert(thread_comm_get_abort()&&epoch()==e0+2&&stops==3);
+  assert(board_recovery_prepare_storage_only(e0+1)==-10);
+  assert(board_recovery_begin_prepare(0,e0+1)==-10);
+  deliver(MARKED,T(1));assert(epoch()==e0+2&&stops==4); /* re-recorded */
+  return 0;
+ }
+ if(!strcmp(c,"failed-finish")){
+  /* The owner completes but its finalization fails: the board keeps its stop
+   * and the pending cutoff must not retire a manual Stop. */
+  stopped=1;complete_fails=true;assert(board_recovery_bind_bootstrap_owner(owner_complete,owner_stop));
+  BoardRecoverySnapshot s;
+  assert(board_recovery_prepare_storage_only(e0+1)==0);bootstrap_hold=true;
+  assert(board_recovery_begin_prepare(0,e0+1)==0);
+  assert(board_recovery_bind_bootstrap_request(1U,e0+1,0,7U,network_stamp_key(0,T(5))));
+  assert(board_recovery_apply_safe(0,e0+1,&s)==-14);
+  board_recovery_execute_owned();assert(completions==1&&thread_comm_get_abort());
+  uint32_t e=epoch();unsigned before=stops;
+  assert(thread_comm_request_manual_abort_original_utc(network_stamp_key(0,T(1)))==TX_SUCCESS);
+  assert(thread_comm_get_abort()&&epoch()==e+1&&stops==before+1);
   return 0;
  }
  if(!strcmp(c,"completed-before-boundary")){
@@ -132,7 +159,6 @@ int main(int argc,char**argv){
    * press is retired, a newer press still acts. */
   stopped=1;assert(board_recovery_bind_bootstrap_owner(owner_complete,owner_stop));
   BoardRecoverySnapshot s;
-  board_recovery_note_query(e0+1);
   assert(board_recovery_prepare_storage_only(e0+1)==0);bootstrap_hold=true;
   assert(board_recovery_begin_prepare(0,e0+1)==0);
   assert(board_recovery_bind_bootstrap_request(1U,e0+1,0,7U,network_stamp_key(0,T(5))));
@@ -175,21 +201,22 @@ class RedeliveredManualAbortTests(unittest.TestCase):
   assert hold in code
   code=code.replace(hold,'static bool bootstrap_hold;\nbool persistent_store_bootstrap_pending(void){return bootstrap_hold;}')
   code='#include "network_stamp.h"\n'+code.replace('PRODUCTION',(ROOT/'Core/Src/thread_comm.c').read_text())
-  if 'void board_recovery_note_query(' not in code:
-   code+='\nvoid board_recovery_note_query(uint32_t e){(void)e;} /* source without the QUERY hook */\n'
+  # A routine QUERY reaches thread_comm only through the hook older sources had.
+  hook='void board_recovery_note_query(' in code
+  code+='\n#define ROUTINE_QUERY(e) '+('board_recovery_note_query(e)' if hook else '((void)(e))')+'\n'
   main=MAIN.replace('ACTUAL_RECEIVER',function((ROOT/'Core/Src/telemetry.c').read_text(),'Abort_handler'))
   for k,v in board_text().items():main=main.replace(k,v)
   code+='unsigned long tx_time_get(void){return 100;}\n'+main
   with tempfile.TemporaryDirectory(prefix='redelivered-abort-')as tmp:
    p=Path(tmp);(p/'tx_api.h').write_text(tx);(p/'test.c').write_text(code);binary=p/'test'
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(p),'-I'+str(ROOT/'Core/Inc'),str(p/'test.c'),'-o',str(binary)],check=True)
-   for case in ['same-stamp','new-press','beats-recovery','untimed-same-stamp','untimed-late-after-reset','storage-barrier','after-query','completed-before-boundary','automatic']:
+   for case in ['same-stamp','new-press','beats-recovery','untimed-same-stamp','untimed-late-after-reset','storage-barrier','routine-query','staged-reset','failed-finish','completed-before-boundary','automatic']:
     with self.subTest(case=case):
      r=subprocess.run([str(binary),case],capture_output=True,text=True)
      self.assertEqual(r.returncode,0,r.stderr[-2000:])
-  with self.subTest(case='query-hook'):
-   # The answered QUERY reaches the owner from the transport's QUERY branch.
+  with self.subTest(case='query-no-hook'):
+   # The transport's QUERY branch does not touch the manual latch.
    transport=(ROOT/'Core/Src/board_recovery_transport.c').read_text()
    query=transport[transport.index('if(request.operation==BOARD_RECOVERY_QUERY)'):transport.index('board_bootstrap_storage_stage_first_leg(&request')]
-   self.assertIn('board_recovery_note_query(snapshot.abort_epoch);',query)
+   self.assertNotIn('board_recovery_note_query',query)
 if __name__=='__main__':unittest.main()
