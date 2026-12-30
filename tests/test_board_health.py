@@ -24,7 +24,7 @@ typedef int SedsResult;
 uint64_t uptime;
 unsigned calls,lock_depth,mask,refuse;
 uint32_t captured[24];
-volatile uint32_t g_watchdog_reset_flags=123,g_watchdog_missing_mask=5;
+volatile uint32_t g_watchdog_reset_flags=123,g_watchdog_missing_mask=5,g_telemetry_service_faults=0x10;
 volatile uint32_t g_telemetry_tlsf_live_bytes=100,g_telemetry_tlsf_peak_bytes=200,g_telemetry_tlsf_region_bytes=4096,g_telemetry_tlsf_failures=7;
 volatile uint32_t g_can_tx_rejected=11,g_can_tx_high_water=12,g_gateway_uart_rx_ring_drops=13;
 volatile uint32_t g_pressure_sd_capture_drops=41,g_pressure_sd_publish_drops=42,g_pressure_sd_deferral_windows=43,g_pressure_sd_max_retained_age_ms=44;
@@ -60,7 +60,7 @@ int main(void){
  uptime=10000;refuse=0;board_health_poll(&router);
  assert((captured[1]&0xffffff00U)==0x17bd0100U);
  assert(calls==2&&captured[23]==1&&captured[0]==1&&captured[4]==1000);
- assert(captured[5]==123&&captured[6]==5&&captured[11]==34&&captured[12]==31);
+ assert(captured[5]==123&&captured[6]==(5U|(0x10U<<16))&&captured[11]==34&&captured[12]==31);
  /* delivery counters under the "TXD1" tag */
  assert(captured[13]==0x31445854U&&captured[14]==41&&captured[15]==42&&captured[16]==43&&captured[17]==44);
  assert(captured[18]==45&&captured[19]==11&&captured[20]==46&&captured[21]==47&&captured[22]==12);

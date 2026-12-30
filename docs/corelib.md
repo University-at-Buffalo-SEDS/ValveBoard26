@@ -22,6 +22,8 @@ is used.
 
 | was in this repository | now | this board's name for it |
 |---|---|---|
+| the two unchecked `(void)seds_dtype_set_scheduling_class(..., -1)` lines in `telemetry_configure_timesync_locked()` | CoreLib SAFETY `seds_core_declare_safety_types()` with the table `k_telemetry_safety` in `telemetry.c` | `telemetry_declare_safety_locked()`, retried by `telemetry_retry_safety_locked()` |
+| the tuning block in `init_telemetry_router_locked()` (`payload_compress_threshold = SIZE_MAX`, `batch_max_delay_ms = 0`, with its own get/set) | CoreLib SAFETY `seds_core_tuning_no_batch(true)` (the same get, two fields, set), still before `seds_router_new()` | - |
 | `board_temperature_math.h` | CoreLib HEALTH `seds_core_temperature_convert()` / `seds_core_temperature_pack()` | `board_temperature_math.h` keeps `board_temperature_convert/pack` as macros |
 | BOARD_HEALTH words 0..4 and the TLSF words 7..10 with flag bit 0 in `board_health_poll()` | CoreLib HEALTH `seds_core_health_begin()`, `seds_core_health_put_tlsf()` | word 6 (watchdog missing mask), words 11..23 (this board's blocks) and the board flags stay in `board_health.c` |
 | `log_error_impl[_locked]()` behind `log_error_{a,}synchronous()` (and the `asyncronous`/`syncronous` spellings), `print_telemetry_error()` | CoreLib LOG `seds_core_log_error_v()`, `seds_core_print_error()`, bound at build time by `Core/Inc/board_corelib_port.h` (`SEDS_CORE_PORT_HEADER`): router `g_router.r` made by `init_telemetry_router()`, lock `telemetry_router_enter/leave()`, sink `printf` to stdout, type `SEDS_DT_TELEMETRY_ERROR` (SEDSnet's built-in 0) | the same five names in `telemetry.c` as thin wrappers |
@@ -44,6 +46,46 @@ code that reports errors. `tests/test_corelib_log_router.py` sends through
 the actual wrappers into a real host SDK router and checks the frame its side
 emits is type 0 with the text; `tests/test_error_format_bounds.py` checks the
 clamp under ASan against CoreLib's `log.c` built with the board's port header.
+
+## The safety types
+
+`k_telemetry_safety` declares **ABORT and FLIGHT_COMMAND** urgent, exactly
+the two types this board declared before (`telemetry_configure_timesync_locked()`
+called `seds_dtype_set_scheduling_class()` for `SEDS_DT_ABORT` and
+`SEDS_DT_FLIGHT_COMMAND`, in that order), ABORT first. The set is not
+changed: VALVE_COMMAND (this board's own command type) and ACTUATOR_COMMAND
+are not added. Under SEDSnet 11.0 an urgent type is scheduled at 255 instead
+of its schema priority in this board's queues, so adding them is a
+scheduling change; whether they join at the SEDSnet 11.1 bump is still open.
+
+Under SEDSnet 11.0, SEDSnet still protects the name `ABORT` itself and never
+batches `*_COMMAND`; the urgent table adds the scheduling priority. From
+SEDSnet 11.1 the urgent table is the only protection, which is why the
+declaration is checked.
+
+CoreLib checks every type before declaring any (an unknown type declares
+none; a full urgent table keeps those declared before it) and checks every
+SEDSnet result. **On a failure the board keeps running** (the PowerBoard26
+policy). The declaration still runs first in
+`telemetry_configure_timesync_locked()`, before time sync, but a refusal no
+longer goes unnoticed and does not fail the router: it
+
+- prints `Error: failed services 0x10 (<status>)` on the board's stdout,
+- sets bit `0x10` of `g_telemetry_service_faults`, sent in BOARD_HEALTH
+  word 6 bits 16..23 (so word 6 bit 20; bits 0..15 stay the watchdog missing
+  mask). The GroundStation already decodes these bits for every board
+  (`service_faults`),
+- is retried every `TELEMETRY_SERVICE_RETRY_MS` (5 s) from
+  `telemetry_poll_timesync_locked()` until it succeeds; the router, CAN,
+  discovery, the outputs and BOARD_HEALTH keep running meanwhile. The retry
+  is a bit test and a clock compare in the time-sync poll; nothing is added
+  to the valve command or output paths (no lock, no loop).
+
+`seds_core_safety_failed_type()` names the type it stopped at (debugger).
+`tests/test_corelib_safety.py` runs the actual declaration and retry code
+with CoreLib's `safety.c` on the host SDK: refusal, fault bit, no retry
+before 5 s, retry clearing it, the 32-bit wrap, and only ABORT then
+FLIGHT_COMMAND declared.
 
 ## Not moved yet
 

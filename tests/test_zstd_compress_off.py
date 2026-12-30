@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from corelib_src import corelib_src
 
 ROOT = Path(__file__).resolve().parents[1]
 STUB = ROOT / 'Core/Src/zstd_compress_off.c'
@@ -91,8 +92,11 @@ int main(void)
         self.assertEqual(out, ['1', '64'])
 
     def test_transmit_compression_stays_disabled(self):
+        # telemetry.c calls CoreLib's no-batch tuning with compression off too,
+        # which sets payload_compress_threshold = SIZE_MAX.
         source = (ROOT / 'Core/Src/telemetry.c').read_text()
-        self.assertRegex(source, r'tuning\.payload_compress_threshold\s*=\s*SIZE_MAX\s*;')
+        self.assertIn('seds_core_tuning_no_batch(true)', source)
+        self.assertRegex(corelib_src('safety.c').read_text(), r'tuning\.payload_compress_threshold\s*=\s*SIZE_MAX\s*;')
 
 
 PROGRAM = r'''

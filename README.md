@@ -26,7 +26,8 @@ and formatted buffers use the standard C formatting functions in both builds.
 
 CMake tracks SEDSNet `main` with an on-disk fallback when offline, and fetches
 SEDS LaunchCore 4.2.0 (pinned commit `543945e`, signed tag `v4.2.0`) and SEDS CoreLib
-0.1.1 (pinned commit; the shared BOARD_HEALTH words and the error log, see
+0.1.1 (pinned commit; the shared BOARD_HEALTH words, the error log and the safety-type
+declaration, see
 [docs/corelib.md](docs/corelib.md)); no dependency submodules are required.
 LaunchCore packages factory, application, and `.seds` OTA images according to
 the BSP layout in `Bootloader/board_config.h`.

@@ -6,9 +6,9 @@
 # developing CoreLib itself. tests/corelib_src.py reads the pin below.
 #
 # Modules this board uses (docs/corelib.md): HEALTH (header only), LOG bound
-# to the board at build time through Core/Inc/board_corelib_port.h. SAFETY is
-# always built but not called yet. STAMP, ROUTER, CRC32 and PERSIST stay in
-# the board (docs/corelib.md says why).
+# to the board at build time through Core/Inc/board_corelib_port.h, SAFETY
+# (always built). STAMP, ROUTER, CRC32 and PERSIST stay in the board
+# (docs/corelib.md says why).
 include(FetchContent)
 if(POLICY CMP0169)
     cmake_policy(SET CMP0169 OLD)
