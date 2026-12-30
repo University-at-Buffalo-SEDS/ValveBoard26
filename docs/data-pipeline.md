@@ -124,6 +124,24 @@ FDCAN2 runs FD without BRS. The nominal bit uses 2 × (1+19+4) = 48 PCLK1
 clocks (`Core/Src/main.c:376-384`). With PCLK1 = 170 MHz (`main.c:212-229`)
 that is about 3.54 Mbit/s.
 
+**CAN time-sync transmit stamps.** A time sync send (priority 254) asks
+`can_tx_queue_watch_next()` to watch the next submit; the FDCAN TX-complete
+interrupt stamps its last fragment and `telemetry_poll_timesync()` passes the
+stamp to `seds_router_note_frame_sent()`. Every path that loses the watched
+packet returns the watch to idle so the next exchange arms again: expiry
+(`CAN_TX_MAX_AGE_MS`) or reset while queued, the bus-off reset of a hardware
+buffer, a refused or oversize submit, a send refused before the queue
+(`can_tx_queue_watch_disarm()` after `can_bus_send_large`), and a completion
+that never arrives (abandoned after `CAN_TX_MAX_AGE_MS`).
+`g_can_tx_watch_abandoned` counts them; `tests/test_can_tx_queue.py` covers
+each path. Before this, an expiry or a bus-off left the watch stuck and CAN
+time sync used queue-handoff stamps until reboot. The code is the same as on
+GW, PB, RF and DAQ.
+`tests/test_can_timesync_clock.py` runs this queue between two real SEDSnet
+routers: the board's network time and the age of a station stamp (what the
+Launch and Deploy checks read) stay within 1 ms of the station before and after
+each of those losses, and transmit stamps resume.
+
 ## 3. Channels and streams
 
 ### 3.1 Sensor channels
@@ -141,7 +159,7 @@ that is about 3.54 Mbit/s.
 | Network type | `OX_TANK_PRESSURE` (id 265512518, f32×1; was `FUEL_TANK_PRESSURE`, id 79920485). An invalid sample (clamped, full scale or miscalibrated) is sent as NaN, never as 2000 psi | `VALVE_PRESSURE_SD_V1` (id 157797238, u8×44) | `BATTERY_VOLTAGE` f32×1; also `VALVE_POWER_RAILS`[1] | `BATTERY_CURRENT` f32×1; also `VALVE_POWER_RAILS`[5] with the raw differential and zero | level in `VALVE_SIGNALS`[0] (100 ms reporting debounce); abort reasons and vent warnings carry the debounced state | `BOARD_HEALTH` u32×24 word 1 bits 16–31 |
 | Send rate | 50 Hz producer target (`telemetry_rates.h:5-7`) | one packet per 16 ms half ring (62.5 pkt/s, 4 samples each) | 1 Hz | 1 Hz | – | every 5 s (`board_health.c:27`) |
 | Reliability / priority | reliable Off, priority 0, endpoints GROUND_STATION + SD_CARD (`config/sedsnet.json`) | reliable Unordered, priority 0, endpoint VALVE_PRESSURE_LOG only | Unordered, 0 | Unordered, 0 | – | Off, 0 |
-| Egress policy | queued (`seds_router_log_queue_typed`, `telemetry.c:1527-1548`). CAN data band `0x106` (`board_can_priority.h:20-21`). The CAN TX queue drops frames older than 1000 ms (`can_tx_queue.c:11,105-108`) | Admission is refused while committed reliable traffic ≥ window − max(4, 25 %) (`pressure_sd_admission.h:254-293`). A refused batch keeps its bytes and clocks and retries every 1 ms; each call has a 200 ms budget (`pressure_sd.c:124-171,204-215`). Overflow of the 32-batch capture queue is a counted loss | queued, data band | queued, data band | – | `seds_router_log_bytes_ex(..., true)` (`board_health.c:49`) |
+| Egress policy | queued (`seds_router_log_queue_typed`, `telemetry.c:1527-1548`). CAN data band `0x106` (`board_can_priority.h:20-21`). The CAN TX queue drops frames older than 1000 ms (`can_tx_queue.c:11,134-137`) | Admission is refused while committed reliable traffic ≥ window − max(4, 25 %) (`pressure_sd_admission.h:254-293`). A refused batch keeps its bytes and clocks and retries every 1 ms; each call has a 200 ms budget (`pressure_sd.c:124-171,204-215`). Overflow of the 32-batch capture queue is a counted loss | queued, data band | queued, data band | – | `seds_router_log_bytes_ex(..., true)` (`board_health.c:49`) |
 | Board latency | ≤ 2 ms sample age + ≤ 20 ms report phase + telemetry service (1 tick loop) | 14–16 ms ISR capture age. Wire timestamps are back-projected to capture time (`pressure_sd.c:88`, `pressure_sd_clock.h:312-321`) | about 10–20 ms conversion wait | same | detection ≤ 10 ms | up to 5 s |
 
 `VALVE_PRESSURE_SD_V1` wire layout (`Core/Inc/pressure_sd_wire.h:329-362`),
