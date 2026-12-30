@@ -52,6 +52,6 @@ class ManagedAuthorityTests(unittest.TestCase):
   '''.replace('READY_GUARD','true' if board_name(ROOT) in [ACTUATOR_BOARD,VALVE_BOARD] else 'ready')
   with tempfile.TemporaryDirectory() as tmp:
    d=Path(tmp);p=d/'probe.c';p.write_text(code);exe=d/'probe'
-   subprocess.run(['cc','-std=c17','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-g',str(p),'-o',str(exe)],check=True,capture_output=True)
+   subprocess.run(['cc','-std=c17','-Wall','-Wextra','-Werror','-Wno-unused-function','-fsanitize=address,undefined','-g',str(p),'-o',str(exe)],check=True,capture_output=True)
    for case in ['inactive_nonGS','matrix']:
     subprocess.run([str(exe),case],check=True,capture_output=True)

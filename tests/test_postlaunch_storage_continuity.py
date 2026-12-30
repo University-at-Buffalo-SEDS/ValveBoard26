@@ -42,7 +42,7 @@ def compile_case(code,case,inline_state=False):
   tree=ast.parse((BASE/'tests/test_board_recovery_owner.py').read_text())
   tx=next(n.args[0].value for n in ast.walk(tree)if isinstance(n,ast.Call)and isinstance(n.func,ast.Attribute)and n.func.attr=='write_text'and n.args and isinstance(n.args[0],ast.Constant)and isinstance(n.args[0].value,str)and 'typedef struct{UINT locked;}TX_MUTEX'in n.args[0].value)
   (p/'tx_api.h').write_text(tx);(p/'case.c').write_text(code);exe=p/'case'
-  subprocess.run(['cc','-DVB=1','-DTELEMETRY_ENABLED=1','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(p),'-I'+str(ROOT/'Core/Inc'),str(ROOT/'Core/Src/board_abort_latch.c'),*([]if inline_state else[str(ROOT/'Core/Src/thread_comm.c')]),str(p/'case.c'),'-o',str(exe)],check=True,timeout=60)
+  subprocess.run(['cc','-DVB=1','-DTELEMETRY_ENABLED=1','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-fsanitize=address,undefined','-I'+str(p),'-I'+str(ROOT/'Core/Inc'),str(ROOT/'Core/Src/board_abort_latch.c'),*([]if inline_state else[str(ROOT/'Core/Src/thread_comm.c')]),str(p/'case.c'),'-o',str(exe)],check=True,timeout=60)
   result=subprocess.run([str(exe),case],capture_output=True,text=True,timeout=5)
   assert result.returncode==0,result.stdout+result.stderr
   return result

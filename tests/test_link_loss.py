@@ -197,7 +197,7 @@ def build(cls, harness=HARNESS, more='', link=()):
     (p / 'tx_api.h').write_text(tx)
     (p / 'test.c').write_text('#include <stdlib.h>\n#include <stdbool.h>\n' + code + harness)
     cls.exe = p / 'test'
-    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-fsanitize=address,undefined',
                     '-I' + str(p), '-I' + str(ROOT / 'Core/Inc'), str(p / 'test.c'), *link, '-o', str(cls.exe)], check=True)
 
 
