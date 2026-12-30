@@ -3,6 +3,7 @@
 LaunchCore delta operation bodies are controlled success/fault boundaries.
 These tests prove receiver ownership, not physical flash stalls or image safety.
 """
+import sys
 from pathlib import Path
 import os,subprocess,tempfile,unittest
 ROOT=Path(__file__).resolve().parents[1]
@@ -10,7 +11,7 @@ class OtaResponsiveness(unittest.TestCase):
  @classmethod
  def setUpClass(cls):
   cls.tmp=tempfile.TemporaryDirectory(prefix='ota-actual-owner-');cls.work=Path(cls.tmp.name)
-  cls.env=dict(os.environ,OTA_OWNER_SOURCE=str(ROOT),OTA_OWNER_WORK=str(cls.work),ASAN_OPTIONS='detect_leaks=1:abort_on_error=1',UBSAN_OPTIONS='halt_on_error=1')
+  cls.env=dict(os.environ,OTA_OWNER_SOURCE=str(ROOT),OTA_OWNER_WORK=str(cls.work),ASAN_OPTIONS='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1') + ':abort_on_error=1',UBSAN_OPTIONS='halt_on_error=1')
   helper=ROOT/'tests/ota_owner'
   for script,args in [('support_fixture.py',['ValveBoard26','candidate']),('runtime_fixture.py',[]),('sdk_uploader_fixture.py',[]),('lc_abort_fixture.py',[])]:
    subprocess.run(['python3',str(helper/script),*args],check=True,env=cls.env)

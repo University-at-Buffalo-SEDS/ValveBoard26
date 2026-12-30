@@ -137,6 +137,9 @@ class WrappedCompressRoundTripTests(unittest.TestCase):
     from other nodes still unpack."""
 
     def test_wrapped_link_packs_uncompressed_and_still_unpacks(self):
+        if sys.platform == 'darwin':
+            self.skipTest('ld64 has no --wrap; the board links ZSTD_compress through GNU ld --wrap, '
+                          'which this test reproduces')
         sys.path.insert(0, str(ROOT / 'tests'))
         from native_sdk import prepare_native_sdk
         sdk = prepare_native_sdk(ROOT)

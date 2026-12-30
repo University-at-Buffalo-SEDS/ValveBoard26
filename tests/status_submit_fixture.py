@@ -1,4 +1,5 @@
 """Compile the actual publisher bodies with explicit SDK/local-owner controls."""
+import sys
 from pathlib import Path
 import os,re,subprocess,tempfile
 from checked_router_fixture import checked_hooks
@@ -39,4 +40,4 @@ def run(main):
  with tempfile.TemporaryDirectory(prefix="status-submit-")as tmp:
   exe=str(Path(tmp)/"case");flags=["-fsanitize=address,undefined","-fno-omit-frame-pointer"]if os.environ.get("VB_STATUS_SANITIZERS")=="1"else[]
   subprocess.run(["cc","-std=c11","-Wall","-Wextra","-Werror",*flags,"-x","c","-","-o",exe],input=code()+main,text=True,check=True)
-  subprocess.run([exe],check=True,env={**os.environ,"ASAN_OPTIONS":"detect_leaks=1:halt_on_error=1","UBSAN_OPTIONS":"halt_on_error=1","LSAN_OPTIONS":"exitcode=23"})
+  subprocess.run([exe],check=True,env={**os.environ,"ASAN_OPTIONS":"detect_leaks=" + ('0' if sys.platform == 'darwin' else '1') + ":halt_on_error=1","UBSAN_OPTIONS":"halt_on_error=1","LSAN_OPTIONS":"exitcode=23"})

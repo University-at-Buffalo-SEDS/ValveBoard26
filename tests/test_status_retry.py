@@ -1,3 +1,4 @@
+import sys
 import pathlib,re,subprocess,tempfile,unittest,os
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 class StatusRetryTests(unittest.TestCase):
@@ -46,4 +47,4 @@ int main(void){
   with tempfile.TemporaryDirectory()as tmp:
    exe=str(pathlib.Path(tmp)/"status-retry");san=["-fsanitize=address,undefined","-fno-omit-frame-pointer"]if os.environ.get("VB_STATUS_SANITIZERS")=="1"else[]
    subprocess.run(["cc","-DTELEMETRY_ENABLED=1","-std=c11","-Wall","-Wextra","-Werror",*san,"-x","c","-","-o",exe],input=code,text=True,check=True)
-   subprocess.run([exe],check=True,env={**os.environ,"ASAN_OPTIONS":"detect_leaks=1:halt_on_error=1","UBSAN_OPTIONS":"halt_on_error=1","LSAN_OPTIONS":"exitcode=23"})
+   subprocess.run([exe],check=True,env={**os.environ,"ASAN_OPTIONS":"detect_leaks=" + ('0' if sys.platform == 'darwin' else '1') + ":halt_on_error=1","UBSAN_OPTIONS":"halt_on_error=1","LSAN_OPTIONS":"exitcode=23"})
