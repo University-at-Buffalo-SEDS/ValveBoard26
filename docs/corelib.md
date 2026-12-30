@@ -1,0 +1,47 @@
+# SEDS CoreLib on the Valve Board
+
+ValveBoard26 takes [SEDS CoreLib](https://github.com/University-at-Buffalo-SEDS/seds-corelib),
+the shared application code of the SEDS boards, after the PowerBoard26 pilot.
+It uses CoreLib v0.1.1, pinned by commit
+`19e854fc985ec19355682ad91b678d36b40530c6` in `cmake/seds_corelib_fetch.cmake`,
+the same way as LaunchCore: the checkout is cached in
+`.deps/seds-corelib-<commit>/` (it survives `build.py clean`, and with that
+commit there no network is needed), and a cached checkout at any other commit
+is fetched again. `-DFETCHCONTENT_SOURCE_DIR_SEDS_CORELIB=/path` builds
+against a local CoreLib checkout instead.
+
+CoreLib is built with the board's toolchain and flags (it is added after
+SEDSnet and `TELEMETRY_ENABLED`), only with the modules below, and with
+`SEDS_CORE_FAIL_REPORT=OFF` (a failure is the returned status; no text tables).
+The release link is not LTO: CoreLib is an ordinary static library built
+with the board's flags (`-ffunction-sections -fdata-sections`), and the link
+keeps only the functions the board calls. HEALTH is header-only (inline). Without telemetry (`--no-telemetry`) only CoreLib's include path
+is used.
+
+## Where the code lives now
+
+| was in this repository | now | this board's name for it |
+|---|---|---|
+| `board_temperature_math.h` | CoreLib HEALTH `seds_core_temperature_convert()` / `seds_core_temperature_pack()` | `board_temperature_math.h` keeps `board_temperature_convert/pack` as macros |
+| BOARD_HEALTH words 0..4 and the TLSF words 7..10 with flag bit 0 in `board_health_poll()` | CoreLib HEALTH `seds_core_health_begin()`, `seds_core_health_put_tlsf()` | word 6 (watchdog missing mask), words 11..23 (this board's blocks) and the board flags stay in `board_health.c` |
+
+## Not moved yet
+
+- **STAMP**: not identical. This board's `network_stamp.h` keys use a
+  47-bit millisecond layout (epoch in bits 47..62, `UINT64_MAX` invalid),
+  CoreLib's a 48-bit one (epoch in bits 48..63, out of range = 0). Every
+  persisted ordering mark (replay floor, command cutoff, accepted Launch
+  owner, recovery sources) is in the 47-bit layout, so moving it means
+  converting stored marks (`seds_core_stamp_from_vb47()`), which is on the
+  ABORT/Launch path and needs Rylan's yes (CoreLib `docs/migration.md`).
+- **LOG, ROUTER, CRC32, SAFETY**: later commits (see below as they land).
+- **PERSIST**: new in CoreLib; the board's `persistent_store` records are not
+  replaced by CoreLib 0.1.1.
+
+## Tests
+
+`tests/corelib_src.py` finds the pinned CoreLib checkout (or
+`SEDS_CORELIB_DIR` / `FETCHCONTENT_SOURCE_DIR_SEDS_CORELIB`) and clones the
+pinned commit into `.deps/` when no build has fetched it yet. Host tests that
+compile board sources take `-I corelib_include()` ; tests that read moved code
+read `corelib_src("log.c")`.
