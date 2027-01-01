@@ -157,8 +157,10 @@ set(SEDSNET_DEVICE_IDENTIFIER "VB" CACHE STRING "" FORCE)
 set(SEDSNET_MAX_STACK_PAYLOAD "128" CACHE STRING "" FORCE)
 set(SEDSNET_MAX_QUEUE_BUDGET "8192" CACHE STRING
     "Bound transient packet storage to fit the Valve board pool" FORCE)
-set(SEDSNET_FAIR_ADMISSION ON CACHE BOOL
-    "Preserve slow power reports when pressure bursts fill bounded queues" FORCE)
+# SEDSnet 12.0 refuses any SEDSNET_FAIR_ADMISSION definition (fair admission
+# is gone; every build drops by the same keep-rank order). Drop the entry
+# older build directories cached so they configure without a clean.
+unset(SEDSNET_FAIR_ADMISSION CACHE)
 set(SEDSNET_MAX_RECENT_RX_IDS "16" CACHE STRING "" FORCE)
 # SEDSnet 10 per-source anti-replay window for a leaf board's sources
 # (256: about 32 frames/s per source for 6 s, 72 B per source).

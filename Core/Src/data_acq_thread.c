@@ -18,12 +18,17 @@ extern TIM_HandleTypeDef htim3;
 
 TX_THREAD data_acq_thread;
 
-/* Publishing from this thread can reach SEDSnet's fair-admission eviction
- * (make_shared_queue_room_classified, a frame of about 2.1 KiB, plus the
- * admission_fairness victim scan) whenever the shared transmit queue is over
- * budget. That path measures about 5 KiB here, and the LTC2990 wait service
- * can nest a pressure report under a power-monitor read. 5.5 KiB left about
- * 600 bytes and failed the 1 KiB floor; 7 KiB keeps about 2 KiB. */
+/* Publishing from this thread reaches SEDSnet's queue admission
+ * (make_shared_queue_room) whenever the shared transmit queue is over budget,
+ * and the LTC2990 wait service can nest a pressure report under a
+ * power-monitor read. With SEDSnet's fair admission (dropped in SEDSnet 12)
+ * that path measured about 5 KiB in the network simulation: 5.5 KiB left about
+ * 600 bytes and failed the 1 KiB floor, 7 KiB kept about 2 KiB. The Release
+ * ELF's call graph (frames from the linked code) shows the admission path
+ * 504 B shallower without it on SEDSnet 11 main (688 B on the 12.0 preview).
+ * The size stays at 7 KiB until the simulation's stack probe re-measures it:
+ * the whole-graph static bound (about 14.2 KiB, router paths that cannot all
+ * nest at run time) cannot size it. */
 #define DATA_ACQ_THREAD_STACK_SIZE (7U * 1024U)
 #define DATA_ACQ_REPORT_PERIOD_TICKS ((ULONG)TX_TIMER_TICKS_PER_SECOND)
 #define DATA_ACQ_POWER_RETRY_TICKS (5U * TX_TIMER_TICKS_PER_SECOND)

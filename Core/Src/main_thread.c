@@ -22,9 +22,14 @@
 TX_THREAD main_thread;
 
 /* Two KiB of the former 11 KiB went to the publishing tasks (data
- * acquisition, PT SD). Control's deepest measured use is about 5.2 KiB, a
- * warning published through SEDSnet's fair-admission eviction; 9 KiB keeps
- * close to 4 KiB above it. */
+ * acquisition, PT SD). Control's deepest measured use was about 5.2 KiB, a
+ * warning published through SEDSnet's fair-admission eviction (dropped in
+ * SEDSnet 12); 9 KiB kept close to 4 KiB above it. The Release ELF's call
+ * graph shows that admission path 504 B shallower without it (688 B on the
+ * SEDSnet 12.0 preview), so 9 KiB keeps at least that margin. It stays
+ * until the network simulation's stack probe re-measures it: the whole-graph
+ * static bound (about 14.4 KiB, router paths that cannot all nest at run
+ * time) cannot size it. */
 #define MAIN_THREAD_STACK_SIZE (9U * 1024U)
 /* GSE confirms a valve only while its newest report is at most 2 s old,
  * counted from this board's timestamp. Report twice a second so one lost,

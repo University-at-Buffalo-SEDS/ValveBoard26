@@ -11,9 +11,13 @@ typedef struct { uint16_t raw[4]; uint32_t first_ms, first_sequence; } capture_t
 _Static_assert(sizeof(capture_t)==4*sizeof(ULONG), "pressure capture queue uses four words");
 static TX_QUEUE queue;
 static TX_THREAD worker;
-/* Fair queue admission can reclaim routing metadata during a publication.
- * That eviction path measures about 5.2 KiB here; 6.5 KiB left only about
- * 400 bytes above the 1 KiB floor. */
+/* Queue admission can reclaim routing metadata during a publication. With
+ * SEDSnet's fair admission (dropped in SEDSnet 12) that eviction path
+ * measured about 5.2 KiB here; 6.5 KiB left only about 400 bytes above the
+ * 1 KiB floor. The Release ELF's call graph shows the path 504 B shallower
+ * without it (688 B on the SEDSnet 12.0 preview); 7 KiB stays until the
+ * simulation's stack probe re-measures it (the whole-graph static bound,
+ * about 14.3 KiB, cannot size it). */
 #define PRESSURE_SD_THREAD_STACK_SIZE (7U * 1024U)
 /* Three prefilled batches plus two observed-size201ms service gaps require
  * 3+ceil(402/16)=29 slots.32 is a finite deficit envelope, not an unlimited
